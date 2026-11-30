@@ -239,8 +239,28 @@ static void small_gemv(const double *S, const double *x, long k, double *y)
     }
 }
 
+/* THE COMPACT GROUPS (core.h): a compact group's E products -- each stamp
+   {g, -g, -g, g} from its index, `small_gemv`'s operations on them (-g
+   exact): the bytes of its stamps' doubles */
+static void compact_products(const uint16_t *gi, const double *gtab, const int32_t *I,
+                             const double *x, double *Y, long E)
+{
+    long e;
+    for (e = 0; e < E; e++) {
+        const double g = gtab[gi[e]], ng = -g;
+        const double x0 = x[I[2 * e]], x1 = x[I[2 * e + 1]];
+        double t = ng * x1;
+        t = fma(g, x0, t);
+        Y[2 * e] = 0.0 + t;
+        t = g * x1;
+        t = fma(ng, x0, t);
+        Y[2 * e + 1] = 0.0 + t;
+    }
+}
+
 /* pass m's constant groups: each element's product into the group's
-   products in vals (`g_yoff`), where the slots they fill read them */
+   products in vals (`g_yoff`), where the slots they fill read them -- a
+   compact group's by its indices (`compact_products`) */
 static void groups_into(const hdl_core_t *c, long m, const double *x, double *xg)
 {
     dgemv64_t gemv = (dgemv64_t) c->dgemv;
@@ -254,8 +274,12 @@ static void groups_into(const hdl_core_t *c, long m, const double *x, double *xg
         if (c->g_pass[g] != m) continue;
         long E = c->g_E[g], k = c->g_k[g];
         const double *S = c->Sall + c->g_soff[g];
-        const int64_t *I = c->Iall + c->g_ioff[g];
+        const int32_t *I = c->Iall + c->g_ioff[g];
         double *Y = c->vals + c->g_yoff[g];
+        if (c->g_cmp[g] >= 0) {
+            compact_products(c->Gidx + c->g_cmp[g], c->Gtab + c->g_tab[g], I, x, Y, E);
+            continue;
+        }
         for (e = 0; e < E; e++) {
             for (j = 0; j < k; j++) xg[j] = x[I[e * k + j]];
             if ((k == 2 || k == 3) && (c->small_gemv & (1L << k)))
@@ -273,7 +297,7 @@ static void groups_into(const hdl_core_t *c, long m, const double *x, double *xg
    every bin of the run: no branch that a bin's count decides (a loop
    whose length changed bin by bin mispredicted its exit at most bins, and
    left the predictor that much worse for the code after it) */
-static void pull_run(const double *V, const int64_t *ix, const int64_t *wb, double *bin, long cnt,
+static void pull_run(const double *V, const int32_t *ix, const int64_t *wb, double *bin, long cnt,
                      long nb)
 {
     long q, k;
@@ -336,7 +360,7 @@ static void pull_range(const void *jv, long lo, long hi)
 
 /* the pass's pull on the pool: 1 where it made it, 0 where the caller makes
    it alone (too few bins, too many runs, no pool, the pool not serving) */
-static int pull_pool(const hdl_core_t *c, const int64_t *run, const int64_t *ix,
+static int pull_pool(const hdl_core_t *c, const int64_t *run, const int32_t *ix,
                      const int64_t *wb, double *bin, long nr)
 {
     core_pull_job_t j;
@@ -374,7 +398,7 @@ static void one_pass(const hdl_core_t *c, long m, const double *x, double T, dou
 {
     const int64_t *run = c->runall + 2 * c->pr_off[m];
     const int64_t *wb = (sets && m < 2 ? c->wpall : c->wball) + c->pl_off[m];
-    const int64_t *ix = c->ixall + c->px_off[m];
+    const int32_t *ix = c->ixall + c->px_off[m];
     long n = c->n, b, r, nr = c->pr_off[m + 1] - c->pr_off[m];
     for (b = 0; b < c->nb; b++)
         if (c->b_pass[b] == m) batch_into(c, b, m, x, T, X);

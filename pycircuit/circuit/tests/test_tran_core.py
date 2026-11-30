@@ -540,6 +540,94 @@ def test_another_order_fails_the_check(monkeypatch, k):
         assert _tran_core._small_gemv_ok(k) is False
 
 
+def _conductances(E, seed=0):
+    """E stamps [[g, -g], [-g, g]] (flat, row-major) of random g > 0 drawn
+    from 40 values, and the g."""
+    g = np.random.default_rng(seed).choice(np.geomspace(1e-6, 1e3, 40), E)
+    return np.stack([g, -g, -g, g], axis=1).reshape(-1), g
+
+
+def test_a_conductance_group_is_compact_and_others_are_not():
+    """THE COMPACT GROUPS (core.h): every stamp [[g, -g], [-g, g]] bit for
+    bit -- one index each into the table of its g; refused where one
+    stamp is not of the form, where an off-diagonal +0.0 stands for g's
+    -0.0 (bit for bit: `small_gemv` would read +0.0 there), and past 65 535
+    distinct g."""
+    S, g = _conductances(50)
+    idx, tab = _tran_core._compact(S, 50)
+    assert idx.dtype == np.uint16 and tab[idx].tobytes() == g.tobytes() and tab.size <= 40
+    T = S.copy()
+    T[4 * 7 + 2] = -T[4 * 7 + 2]
+    assert _tran_core._compact(T, 50) is None
+    Z = S.copy()
+    Z[4 * 3:4 * 3 + 4] = 0.0
+    assert _tran_core._compact(Z, 50) is None
+    Z[4 * 3 + 1] = Z[4 * 3 + 2] = -0.0
+    assert _tran_core._compact(Z, 50) is not None
+    many = np.arange(1, 65537, dtype=float)
+    W = np.stack([many, -many, -many, many], axis=1).reshape(-1)
+    assert _tran_core._compact(W, 65536) is None
+    assert _tran_core._compact(W[:4 * 65535], 65535)[1].size == 65535
+
+
+def test_an_index_past_int32_is_unservable():
+    """THE INDEX WIDTH (core.h): a table of x's or vals' indices as int32, a
+    table reaching 2**31 Unservable -- the Python serves."""
+    ok = _tran_core._cat32([np.arange(3), np.array([2 ** 31 - 1])])
+    assert ok.dtype == np.int32 and ok[-1] == 2 ** 31 - 1
+    with pytest.raises(_tran_core.Unservable):
+        _tran_core._cat32([np.arange(3), np.array([2 ** 31])])
+
+
+def test_the_compact_groups_are_the_doubles_bytes(monkeypatch):
+    """A chain's core with its conductance groups compact (the capacitors'
+    q, the loads' i) and the same core with every stamp in Sall, its small
+    products by numpy's dgemv: the residual and the Jacobian bit for bit, on
+    states with signed zeros, huge and tiny values; the compact core holds
+    the k 2 groups by index -- none in Sall -- and the other none.  The
+    tables of the bins stay int64 (an unpacked core's matrix bins are n x n
+    row-major entries: ibmpg2t's reach 2.7e10), x's and vals' indices
+    int32."""
+    tr, x = _tr(_capacitive_chain())
+    tr.__dict__.pop('_tran_core', None)
+    cores = {}
+    for on in (True, False):
+        monkeypatch.setattr(_tran_core, 'COMPACT', on)
+        tr.__dict__.pop('_tran_core', None)
+        c = _tran_core.core_for(tr)
+        cs, a = c.cs, c.arrays
+        k2 = [g for g in range(cs.ng) if cs.g_k[g] == 2]
+        assert k2 and all((cs.g_cmp[g] >= 0) == on for g in k2), (on, [cs.g_cmp[g] for g in k2])
+        assert all(cs.g_cmp[g] < 0 for g in range(cs.ng) if cs.g_k[g] != 2)
+        assert (a['wball'].dtype, a['wpall'].dtype, a['ixall'].dtype, a['Iall'].dtype) == (
+            np.int64, np.int64, np.int32, np.int32)
+        cores[on] = (c, a['Sall'].size)
+    assert cores[True][1] < cores[False][1]
+    states = _states(x, 6, seed=91) + [np.full(x.size, -0.0), -x, x * 1e150, x * 1e-160]
+    got = {}
+    for on in (True, False):
+        c = cores[on][0]
+        if not on:
+            c.cs.small_gemv = 0
+        tr.__dict__['_tran_core'][1] = c
+        rows = []
+        for xt in states:
+            xt = np.ascontiguousarray(xt, dtype=float)
+            with np.errstate(all='ignore'):
+                F, J = _tran_core.evaluate(tr, xt.copy(), 1.1e-7, None, 'fj')
+            rows.append((np.asarray(F).tobytes(), np.asarray(J).tobytes()))
+        got[on] = rows
+    assert got[True] == got[False]
+
+
+def test_the_compact_switch_is_read_from_the_environment():
+    env = dict(os.environ, PYCIRCUIT_CORE_COMPACT='0')
+    code = 'from pycircuit.circuit import _tran_core; print(_tran_core.COMPACT)'
+    out = subprocess.run([sys.executable, '-c', code], env=env,
+                         capture_output=True, text=True, check=True)
+    assert out.stdout.strip() == 'False'
+
+
 def _core_once(core, x, T, bits, formula, Cin, Geq, J):
     """One call of the core entry as `evaluate` makes it, on fixed inputs:
     its C, q, iq and F (the Geq and J passed in written in place)."""

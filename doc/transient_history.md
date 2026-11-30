@@ -6814,3 +6814,23 @@ three C passes an entry.  The answers are the same bytes; the Python
 reference is unchanged.  `PYCIRCUIT_AFFINE_C=0` turns it off.  Measured
 on the tree against 775076d9 at 10 ns: ibmpg6t 0.926x, 5t
 0.921x, 4t 0.950x, 3t 0.967x, 1t 0.965x, 2t 1.000x, the same peak memory.
+
+## CL: the constant groups on a compact layout (2026-11-28)
+
+### THE COMPACT GROUPS (`_tran_core._compact`; core.h `g_cmp`, `g_tab`, `Gidx`, `Gtab`; core.c `compact_products`) and THE INDEX WIDTH (`Iall`, `ixall` int32); `_tran_core.COMPACT`
+
+2026-11-28 (`doc/hdl_roadmap_260824.md`, 368).  Each resistor's and
+capacitor's stamp was held as four doubles, [[g, -g], [-g, g]], and its
+node indices as 8-byte integers, and every Newton iteration streamed them
+all: on ibmpg6t 2.4 million resistors, with only 578 distinct
+conductances.  A group whose every stamp has that form (bit for bit) now
+holds each stamp as a 2-byte index into a table of its distinct values,
+and the product is made by the same operations on {g, -g, -g, g}; the
+node maps and the pull's sources are 4-byte.  The tables of the bins stay
+8-byte: an unpacked circuit's matrix bins are entries of n x n, past 2^31
+on ibmpg2t.  The answers are the same bytes; the core's tables are
+smaller.  `PYCIRCUIT_CORE_COMPACT=0` turns the compact groups off.
+Measured on the tree against d305d61d at 10 ns: ibmpg6t
+0.952x, 3t 0.964x, 4t 0.977x, 2t 0.935x, 1t 0.963x, 5t 0.880x (its base
+ran slow: 0.953x against CH's census of the same tree), 4-7 % fewer
+instructions, up to 196 MB less peak memory.

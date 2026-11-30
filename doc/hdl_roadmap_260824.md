@@ -18381,3 +18381,62 @@ the base's, the errors against the benchmark the same; VmHWM within -0.5 .. +0.7
 1 529, 9 271 -> 9 229, 11 330 -> 11 345, 7 882 -> 7 933, 11 361 -> 11 365 MB); user instructions 1.5-3.6 % fewer (6t
 -120 G), cycles 2-13 % fewer -- the pass was memory traffic.  The one count that moves: `loop_c:affine_c` 2 584-2 594
 a run (4t 2 270), two an attempt but the entry's first few; every other path counter the base's.
+
+
+## 2026-11-28 — 368. CL: the constant groups on a compact layout -- a conductance stamp by its index, x's and vals' indices int32
+
+**Why**  Plan 261 L30 and L35 ranked it among the byte-safe items: every core call makes each constant group's
+products (`groups_into`: x[I] through int64 indices, a k x k stamp of doubles, `small_gemv`, the products into vals)
+and THE PULL (`pull_run`, its sources through int64 indices).  Plan L38 (tc/plan_l38_cl.md) dumped ibmpg6t's and 3t's
+core tables: the i pass 2.41 M (1.60 M) resistors k 2, every stamp [[g, -g], [-g, g]] exactly with only 578 (464)
+distinct g; the q pass 761 k (201 k) capacitors, 100 (16) distinct.  A standalone harness on those tables (core.c's
+code copied verbatim against a compact layout, interleaved, every result byte-equal): the products 0.53-0.59x, the
+pulls 0.67-0.93x; with the run's calls counted (and the harness within 1.4x of L35's profile) a projection of 6t
+12.8-16.4 s and 3t 8.4-9.6 s against lines of 6 s and 3.5 s set before -- met.  (The count also found CH, 367,
+built first.)  Andreas: "Push and continue" -> a prototype on today's code (projection after CH: 6t ~10.8 s, 3t
+~7.0 s) under a decider set before measuring: 6t <= 0.979x, 3t <= 0.983x in both pairs with fewer instructions,
+every digest, step, factorization, kept hit and fallback the base's, VmHWM <= +1 %.  Q0's first try made the bins'
+tables int32 too: ibmpg2t (unpacked, its matrix bins n x n row-major entries up to 2.7e10) met the guard and ran on
+the Python path (73.5 s, the base's digests); the bins' tables stayed int64.  Measured (pinned 0-15, perf stat): 6t
+0.950x / 0.948x, 3t 0.965x / 0.976x, instructions -7.1 % / -4.9 %, VmHWM -172 / -88 MB, the same bytes.  Andreas:
+"Build".  Build lines (the plan's CENSUS RULE): the six grids at 10 ns against d305d61d, every digest, step,
+factorization, kept hit and fallback the base's, VmHWM <= +1 %, 3t <= 0.983x and 6t <= 0.979x with fewer
+instructions.
+
+**What.**  THE COMPACT GROUPS (core.h): a constant group of k 2 whose every stamp is [[g, -g], [-g, g]] bit for bit
+(an off-diagonal +0.0 for g's -0.0 is not: `small_gemv` reads the stamp's bits), with at most 65 535 bit-distinct g,
+where `small_gemv` serves k 2 (`_small_gemv_ok(2)`): each stamp one uint16 index into the group's table of g
+(`Gidx`, `Gtab`; per group `g_cmp`, `g_tab`), none in `Sall` (`g_soff` laid out again) -- `_tran_core._compact`;
+core.c `compact_products` makes `small_gemv`'s operations on {g, -g, -g, g} (-g exact): the bytes of the doubles.
+THE INDEX WIDTH: `Iall` (x's indices) and `ixall` (vals' indices) int32 (`_cat32`: a table reaching 2**31 is
+Unservable, the Python serves); the bins' tables `wball`, `wpall` int64 (an unpacked core's matrix bins are n x n
+row-major entries).  `_struct` binds each array by its dtype.  Every circuit with a resistor or capacitor group
+takes the compact path.  Switch `_tran_core.COMPACT` (env `PYCIRCUIT_CORE_COMPACT=0` off, read when a core is
+built).  New fields at the end of hdl_core_t; the four index tables' pointer types changed in place.
+
+**Tests.**  test_tran_core: `test_a_conductance_group_is_compact_and_others_are_not` (`_compact`'s form bit for bit:
+an asymmetric stamp and an off-diagonal +0.0 for g's -0.0 refused, -0.0 taken, 65 536 distinct g refused, 65 535
+taken), `test_an_index_past_int32_is_unservable`, `test_the_compact_groups_are_the_doubles_bytes` (a capacitive
+chain's core compact and not -- every stamp in Sall, the small products by numpy's dgemv -- F and J bit for bit on
+ten states with signed zeros, 1e150 and 1e-160; the k 2 groups by index on and none off, Sall smaller; the bins'
+tables int64, x's and vals' indices int32), `test_the_compact_switch_is_read_from_the_environment`.  Bitten, each
+planted alone: -0.0 compared by value, no 65 535 limit, no int32 guard, the product in two roundings, row 1's sign,
+`wball` int32 (2t's case), the switch ignored, the compact stamps kept in Sall -- each caught.  Six pinned pairs
+re-recorded: four on their C sides (the transient evaluation, the DC base solve, the PCNR DC solve, the stage paths'
+passes: core.c and core.h moved), two on their Python sides (the step's end passes, the frozen factors: their
+references hold `_Flat.arrays`; their twins read the bins alone, unchanged), the twins' modules green first.
+
+**Measured.**  The gate against d305d61d: every comparison 0 differing (C against Python on the decks 13 x 27 runs
+and at size 3, tree against tree 116 runs, the path counters the same, the instrument 81 decks 0); VERDICT SAME: the
+19 changed executable lines and their 4 arms all reached by the decks (every resistor group takes the compact
+path).  The suite 6 930 passed, 10 skipped.  Ruff: no finding.
+
+The census (l40/build/cen, B = d305d61d, pinned 0-15, 13 GB scope, perf stat, every start at a 1-min load < 1.5;
+3t and 6t 11-28 16:40-17:03, the rest 11-30 11:43-12:07 -- the base's first 4t run spanned a machine suspend and was
+voided): **3t 211.8 -> 204.1 s 0.964x, 6t 256.3 -> 244.0 s 0.952x** (lines 0.983x, 0.979x), 4t 255.1 -> 249.1 s
+0.977x, 5t 191.6 -> 168.6 s 0.880x (its cycles only 1.3 % fewer: the base ran slow -- CH's census timed the same
+tree at 177.0 s, 0.953x against that), 1t 5.4 -> 5.2 s 0.963x, 2t 30.9 -> 28.9 s 0.935x (its core served, the C
+loop's counters present: Q0's first try's lesson held); every grid's wave and DC digests, steps, factorizations,
+kept hits, fallbacks and path counters the base's, the errors against the benchmark the same; VmHWM 0 .. -1.7 %
+(1t..6t 1 965 -> 1 962, 1 534 -> 1 514, 9 257 -> 9 189, 11 325 -> 11 227, 7 884 -> 7 883, 11 385 -> 11 189 MB);
+user instructions 4.0-7.1 % fewer (6t -228 G), cycles 1.2-4.1 % fewer -- the tables' traffic.

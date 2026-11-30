@@ -5,7 +5,8 @@
  * One `hdl_core_t` per circuit plan (`_tran_core._Core`): the circuit's
  * four passes -- m = 0 G, 1 C, 2 i, 3 q -- flattened into tables.
  * `_Core.__init__` sets every field once, from numpy arrays it keeps
- * (`_Core.arrays`; index arrays int64); `_Core.probe` fills the address
+ * (`_Core.arrays`; index arrays int64, but THE INDEX WIDTH's int32: Iall
+ * and ixall, indices of x and of vals); `_Core.probe` fills the address
  * tables b_fn, PRall and z_fn before the calls it readies.  An n x n
  * matrix is row-major.  A call reads the tables and writes only its own
  * scratch (vals beyond its templates, binG, bini), the caller's output
@@ -35,7 +36,7 @@ typedef struct {
     const int64_t *pr_off;        /* (5) pass m's first run */
     const int64_t *runall;        /* (2 a run) its sources a bin, its bins */
     const int64_t *px_off;        /* (5) pass m's first source in ixall */
-    const int64_t *ixall;         /* each source: its index in vals */
+    const int32_t *ixall;         /* each source: its index in vals */
     /* THE BATCHES: one generated C kernel over a class's elements in one
        pass (`_hdl_batch.Batch`; a lone C-bound element a batch of one) */
     long nb;                      /* the batch count */
@@ -73,7 +74,7 @@ typedef struct {
     const double *Sall;           /* the stamps: E k x k row-major matrices
                                      a group */
     const int64_t *g_soff;        /* (ng) its stamps' offset in Sall */
-    const int64_t *Iall;          /* the node maps: E x k a group */
+    const int32_t *Iall;          /* the node maps: E x k a group */
     const int64_t *g_ioff;        /* (ng) its node map's offset in Iall */
     const int64_t *g_yoff;        /* (ng) its E x k products' offset in
                                      vals */
@@ -142,6 +143,18 @@ typedef struct {
                                      pat (G, C) or its row (i, q) */
     double *binGp;                /* (npat) G's bins, packed: G stays here
                                      after a call with the sets */
+    /* THE COMPACT GROUPS: a constant group of k 2 whose every stamp is
+       [[g, -g], [-g, g]] bit for bit, with at most 65 535 distinct g, where
+       `small_gemv` serves k 2 -- each stamp one index into the group's table
+       of g, none in Sall (its g_soff unread): the products `small_gemv`'s
+       operations on {g, -g, -g, g}, the same bytes (core.c
+       `compact_products`) */
+    const int64_t *g_cmp;         /* (ng) its indices' offset in Gidx; -1:
+                                     not compact */
+    const int64_t *g_tab;         /* (ng) its table's offset in Gtab */
+    const uint16_t *Gidx;         /* (E a compact group) each stamp's g, by
+                                     its place in the table */
+    const double *Gtab;           /* each compact group's distinct g */
 } hdl_core_t;
 /* THE EVALUATION: the passes `want` asks for (q always) at x, then the
    companion `formula` forms, f = (i + iq) + u and J = G + Geq -- bit for
@@ -209,7 +222,8 @@ enum core_pull { CORE_PULL_RMAX = 64 };
 typedef struct {
     const double *V;                 /* the values the pass's slots read (`vals`) */
     double *bin;                     /* the pass's bins */
-    const int64_t *run, *ix, *wb;    /* its runs (count, bins), sources, written bins */
+    const int64_t *run, *wb;         /* its runs (count, bins), its written bins */
+    const int32_t *ix;               /* its sources */
     long nr, total;                  /* its runs and bins */
     long boff[CORE_PULL_RMAX + 1];   /* each run's first bin, in the pass's order */
     long xoff[CORE_PULL_RMAX + 1];   /* each run's first source index */

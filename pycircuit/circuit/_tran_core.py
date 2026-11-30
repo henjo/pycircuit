@@ -163,6 +163,12 @@ _ABI = _cbuild.constants(_cbuild.csrc('pcx_abi.h'))
 #: entry); env `PYCIRCUIT_CORE_PATTERN=0` turns it off (read when a core is
 #: built)
 PATTERN = os.environ.get('PYCIRCUIT_CORE_PATTERN', '1') != '0'
+
+#: THE COMPACT GROUPS (core.h): a constant group of k 2 whose stamps are all
+#: [[g, -g], [-g, g]] held as one index each into its table of g -- the same
+#: bytes either way; env `PYCIRCUIT_CORE_COMPACT=0` turns it off (an A/B,
+#: read when a core is built)
+COMPACT = os.environ.get('PYCIRCUIT_CORE_COMPACT', '1') != '0'
 PATTERN_MAX_FILL = 0.25
 def _default_threads():
     """Four, or half the CPUs this process may run on where that is fewer:
@@ -463,6 +469,37 @@ def _cat64(parts):
             if parts else np.zeros(1, np.int64))
 
 
+def _cat32(parts):
+    """`_cat64`'s concatenation as int32 -- THE INDEX WIDTH (core.h): a table
+    whose index reaches 2**31 is Unservable (the Python serves)."""
+    a = np.concatenate(parts) if parts else np.zeros(1, np.int64)
+    if a.size and not (int(a.min()) >= 0 and int(a.max()) < 2 ** 31):
+        raise Unservable('an index past the int32 tables')
+    return np.ascontiguousarray(a.astype(np.int32))
+
+
+def _compact(S, E):
+    """THE COMPACT GROUPS (core.h): `(indices, table)` -- each of a k 2
+    group's E stamps (`S` flat, row-major) one uint16 index into the table of
+    its g -- where every stamp is [[g, -g], [-g, g]] bit for bit and at most
+    65 535 g are bit-distinct; else None."""
+    s = S.reshape(E, 4)
+    b, g = s.view(np.int64), s[:, 0].view(np.int64)
+    neg = (-s[:, 0]).view(np.int64)
+    if not ((b[:, 1] == neg).all() and (b[:, 2] == neg).all() and (b[:, 3] == g).all()):
+        return None
+    tab, idx = np.unique(g, return_inverse=True)
+    if tab.size > 65535:
+        return None
+    return (np.ascontiguousarray(idx.astype(np.uint16)),
+            np.ascontiguousarray(tab.view(np.float64)))
+
+
+#: each `_Core.arrays` entry's C type by its dtype (int64 the rest)
+_CTYPE = {np.dtype(np.float64): 'double *', np.dtype(np.int32): 'int32_t *',
+          np.dtype(np.uint16): 'uint16_t *'}
+
+
 def _lone_batches(cir, m, mp, cb):
     """Pass `m`'s lone C-bound elements (`mp.calls`), each a batch of one --
     `split` batches two or more, the core serves a lone one too -- or
@@ -598,6 +635,26 @@ class _Flat:
         and no n x n G bin.  `places`: the pattern already sorted from the
         same G and C slots (`_stamp_plan.places`), else sorted here."""
         g_soff, batches = self.g_soff, self.batches
+        ## THE COMPACT GROUPS (core.h): a k 2 group of the conductance form
+        ## where `small_gemv` serves k 2, its stamps by index -- none in Sall
+        Sp, soff, g_cmp, g_tab, Gidx, Gtab, ci, ct, so = [], [], [], [], [], [], 0, 0, 0
+        ok2 = _small_gemv_ok(2)
+        for S, (_o, e, k) in zip(self.S, g_soff):
+            got = _compact(S, e) if COMPACT and k == 2 and e and ok2 else None
+            if got is None:
+                soff.append(so)
+                Sp.append(S)
+                so += S.size
+                g_cmp.append(-1)
+                g_tab.append(-1)
+            else:
+                soff.append(0)
+                g_cmp.append(ci)
+                g_tab.append(ct)
+                Gidx.append(got[0])
+                Gtab.append(got[1])
+                ci += e
+                ct += got[1].size
         arrays = {
             'b_pass': _i64(self.b_pass), 'b_ne': _i64([bt.n for bt in batches]),
             'b_k': _i64([bt.k for bt in batches]), 'b_so': _i64([bt.so for bt in batches]),
@@ -605,8 +662,11 @@ class _Flat:
             'b_nmoff': _i64(self.b_nmoff), 'b_proff': _i64(self.b_proff),
             'g_pass': _i64(self.g_pass), 'g_E': _i64([e for _o, e, _k in g_soff]),
             'g_k': _i64([k for _o, _e, k in g_soff]),
-            'Sall': np.ascontiguousarray(np.concatenate(self.S)) if self.S else np.zeros(1),
-            'g_soff': _i64([o for o, _e, _k in g_soff]), 'Iall': _cat64(self.I),
+            'Sall': np.ascontiguousarray(np.concatenate(Sp)) if Sp else np.zeros(1),
+            'g_soff': _i64(soff), 'Iall': _cat32(self.I),
+            'g_cmp': _i64(g_cmp), 'g_tab': _i64(g_tab),
+            'Gidx': np.concatenate(Gidx) if Gidx else np.zeros(1, np.uint16),
+            'Gtab': np.concatenate(Gtab) if Gtab else np.zeros(1),
             'g_ioff': _i64(self.g_ioff), 'bini': np.empty(n),
         }
         ## THE PATTERN: every entry a matrix pass can write (G's and C's
@@ -705,7 +765,7 @@ class _Flat:
             px_off.append(px_off[-1] + ix.size)
         out = {'vals': vals, 'pl_off': _i64(pl_off), 'wball': _cat64(wball),
                'pr_off': _i64(pr_off), 'runall': _cat64(runall), 'px_off': _i64(px_off),
-               'ixall': _cat64(ixall), 'b_fz': _i64(b_fz) if batches else np.zeros(1, np.int64),
+               'ixall': _cat32(ixall), 'b_fz': _i64(b_fz) if batches else np.zeros(1, np.int64),
                'orowall': _cat64(orows), 'b_ooff': _i64(b_ooff) if batches else np.zeros(1, np.int64),
                'g_yoff': _i64(g_yoff) if g_yoff else np.zeros(1, np.int64)}
         if fused:
@@ -806,7 +866,7 @@ class _Core:
         cs.npat = self.npat
         self.handles = []
         for name, arr in self.arrays.items():
-            h = ffi.from_buffer('double *' if arr.dtype == np.float64 else 'int64_t *', arr)
+            h = ffi.from_buffer(_CTYPE.get(arr.dtype, 'int64_t *'), arr)
             self.handles.append(h)
             setattr(cs, name, h)
         self.handles.append(ffi.from_buffer('void **', self.b_fn))
