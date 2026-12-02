@@ -244,6 +244,12 @@ class _Ctx:
         ## (J's pattern, the solver, KLU's places in J and their pointer --
         ## None where the pattern is not within KLU's: `_pattern_in`)
         self.pat_kat = None
+        ## (THE PASSES ON THE POOL, lte.h: the threads the core's are, kept by
+        ## `set_threads`, and pool.c's pool -- the passes over the vectors
+        ## split from `lte.c`'s minimum, every byte as one thread makes it)
+        from pycircuit.circuit import _tran_core
+        _tran_core._threaded(s)
+        s.pool_fn = ffi.cast('void *', _tran_core.pool_address())
 
 
 def _klu_bind(ctx, sk):

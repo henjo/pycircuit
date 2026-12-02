@@ -6898,3 +6898,23 @@ read once.  The imported circuit is the same byte for byte on every
 netlist the project imports (356 of 356).  The import: ibmpg6t 48.5 ->
 19.3 s, ibmpg3t 18.4 -> 7.1 s.  Measured with the allocator's thresholds
 held (`## MV`): every peak within 0.5 % of the old import's.
+
+## VL: the error test's passes over the vectors on the pool (2026-12-02)
+
+### `lte.c` (`pcx_lte`'s passes; `lte_job_t`, `lte_run`), `_tran_lte_c._Ctx`
+
+2026-12-02 (`doc/hdl_roadmap_260824.md`, 372).  On a large circuit the
+adaptive error test that judges every time step walks its vectors -- a
+million unknowns on the IBM power grids -- a dozen times a step, each
+walk on the main thread alone while the C units' three other threads
+waited.  Its walks are elementwise arithmetic, checks that every entry
+is finite, copies and maxima: none of them adds numbers up, so they can
+be cut into blocks that the thread pool works on together and give the
+very same bytes.  From 65 536 unknowns the error test now does that,
+and it also walks each input once where it walked it in several passes;
+below that size it runs as one block on one thread.  Measured on the
+IBM grids: the transient ibmpg6t 244 -> 223 s, ibmpg3t 205 -> 193 s,
+the waveforms identical; the 27 gold decks' results identical and their
+time unchanged.  The rest of the main thread's vector passes (the
+companions, the Newton iterate's, the sources', the predictor's) are a
+later item.

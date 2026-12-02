@@ -18624,3 +18624,63 @@ toss is gone, and IM measured again on its unchanged lines on top of it (plan 26
 peaks x0.9914 .. x1.0049 (import, DC, run; lines 1.03, 1.042, 1.01); the same code's two runs within 0.86 % (the
 import's peak; the run's 0.21 %); user instructions 3t -7.9 %, 6t -15.9 %; every byte the census's.  (L46 had
 measured it the same under 128 KiB held: saved 11.1 / 11.1 s, 29.6 / 29.3 s, peaks x0.9991 .. x1.0035.)
+
+## 2026-12-02 — 372. VL: the error test's passes over the vectors on the pool -- ibmpg6t's transient 244 -> 223 s, every byte the same
+
+**Why**  Plan 261 L49 (tc/plan_l49_profile.md) profiled the IBM grids at 27a452c2: the transient still 84 % of a run,
+and of it ~100 s (6t) / ~66 s (3t) single-threaded passes over n doubles on the main thread while the pool's three
+threads waited between their own phases.  A micro-benchmark of the passes' shapes at 6t's n (l49/mb) ran them ~2x
+faster on four threads (a divided difference 2.0x, a finiteness scan 1.95x, a copy 1.5x, a maximum 3.8x;
+memory-bound at ~30 GB/s).  The error test (`pcx_lte`, `quotients`, `groups`) was the largest unit of them: 30.5 s
+(6t) and 22.8 s (3t) on the main thread, every pass elementwise, a finiteness scan, a copy or a maximum -- no
+floating-point sum.  Andreas: "VP, error test first"; the lines (plan L50, tc/plan_l50_vl.md) written before the
+prototype: the transient saved >= 6 s (6t) and >= 4 s (3t) in both of a same-session pair, every byte the census's,
+the memory lines, the gold decks' time and bits.
+
+**What.**  lte.c's non-stage path makes its passes over the vectors block by block -- each element by the serial
+loop's own arithmetic, a block's maximum by a running `>` from its first element and the blocks' maxima in block
+order (no NaN and no -0.0 reaches one, so any order is numpy's answer), a scan's verdict the AND of its blocks' --
+and merges the loops a flag test does not separate: the inputs' finiteness scan and the estimate (`charge_lte`),
+the reference row's drop and the copy into the sparse solve's `x`, the solution's finiteness scan and its put-back,
+`reference` with ALLLOCAL's copy and SIGGLOBAL's groups' maxima (then their broadcast), the tolerance and its sign
+test, the quotients and their maximum (the mask, where there is one, read after the flags' test as before).  The
+hand-backs and their order are the serial chain's.  From `LTE_POOL_MIN` (65 536) entries, `nthreads` >= 2 and a pool,
+the blocks (`LTE_POOL_BLOCK` 8 192 entries, at most `LTE_POOL_BLOCKS` 1 024 of them) run on pool.c's pool, which
+raises its workers' floating-point flags in the caller's after each call -- a flag test after a pass sees what one
+thread raises; below it one block on the caller (every gold deck, the gates' chain).  The stage family's path keeps
+its own passes but for the quotients, which it shares.  lte_t gains at its end `nthreads`, `pool_fn` (`_Ctx` sets
+them: `_tran_core._threaded`, `pool_address`) and `pooled` (OUT: the passes made on the pool); the job, its passes
+and its constants live in lte.h (`lte_job_t`, `enum lte_pass`, `enum lte_pool`).
+
+**Tests.**  test_lte_pool (new, 31): at n = 74 962 (ten blocks, the last partial), J^-1 Eg by the factors in hand
+(`lu_mode` KLU) through a cffi callback of the test's own (half of Eg, exact), the C with four threads against the C
+with one and against numpy's chain in its order, bit for bit (status, err, the running reference) -- DD3 and Euler,
+every relref, sigglobal's group cut at and inside a block, the reference row at the first and last entry and at a
+block's edges, abs_vec, the mask, the charge floor; the hand-backs (a NaN input, a running maximum -0.0, an overflow
+in the divided difference, a zero tolerance, a non-finite solution), each at both sides of a block's edge, inside
+a block and in the last one: the one thread's verdict; `pooled` counted with four threads, 0 with one and below the
+minimum.  Bitten, each alone: the block bound off by one, the maxima of the first block alone, a scan by its last
+block, the pool's flags not raised back (pool.c), the minimum inverted, the drop from the wrong offset, the put's scan
+one short, a group's block maximum past the cut, the groups by the first block found, the fill past the cut by the
+first group's maximum, the quotients without their maxima, the mask skipped -- 12 of 12 caught (a first bite, the
+fill without the cut, was an equivalent mutant: the second group's loop overwrites it; replaced).  The six pinned
+pairs whose C expands lte.h
+(the stepping loop, the Newton solve, the error test, the multistep walk, the stage loop, the transform loop)
+re-recorded after their twins' suites (test_lte_c, test_lte_underflow, test_early_abort, test_chord_fallback_c,
+test_held_values: 182 passed; test_c_abi 133; with the other units' twins 534).  The suite 7 059 passed, 10
+skipped, 3 xfailed (IM's 7 028 and the 31 new).
+
+**Measured** (plan L50, 2026-12-02 22:17-23:08; p261/l50; pinned 0-15, 13 GB scope, quiet-gated, perf stat; no suspend,
+no OOM, no error; B = 27a452c2, V = the build).
+
+The 27 gold decks, each a fresh process, a warm round and three interleaved: every digest, step, rejection and Newton
+count the same B and V in all four rounds, both methods; summed solves V / B (median of the rounds) the deck default
+1.0049, Radau 0.9980 (line 1.01); no deck of >= 0.2 s above 1.05 (the default mux8 1.012, Radau e1480 1.022); VmHWM
+within +1.1 %.
+
+The census pairs (3t B V V B, 6t V B B V): **the transient 3t 204.0-205.3 -> 193.2 s (saved 12.1 / 10.8 s, line 4), 6t
+242.7-244.7 -> 222.1-223.8 s (saved 20.6 / 20.9 s, line 6)**; the import and the DC unchanged; every run's wave and DC
+digests, steps, factorizations, kept hits and fallbacks the census's; the peaks against the lower base run -0.01 ..
++0.25 % (lines 1, 4.2, 3 %); 7 passes an error test on the pool (9 079 a 3t run); user instructions +0.05 %; user
+CPU +34 / +39 s and cycles +4.6 / +6.7 % (the workers on the blocks and spinning between passes).  6t saved more than
+the ~14 s projected: the merged passes read each input once where the serial chain read it in several.

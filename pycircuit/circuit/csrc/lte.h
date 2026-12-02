@@ -191,8 +191,44 @@ typedef struct {
        sparse solve's verdict is its values' and its solution's finiteness,
        no residual made -- else 0; set with `rg_keep` */
     long growth_one;
+    /* THE PASSES ON THE POOL (lte.c): from LTE_POOL_MIN unknowns the
+       non-stage path's passes over the vectors split in blocks across
+       `nthreads` threads -- the caller one of them -- of pool.c's pool
+       (`pool_fn`, a pool_fn_t: `_tran_core.pool_address`); NULL or fewer than
+       two threads, the caller alone.  Every byte as one thread makes it.
+       [ctx]: `_Ctx` sets both, `_tran_core.set_threads` keeps the count */
+    long nthreads;
+    void *pool_fn;
+    long pooled;                /* OUT, added to: the passes made on the pool */
 } lte_t;
 long pcx_lte(lte_t *s);
+
+/* THE PASSES ON THE POOL's job (lte.c): a pass over a vector's entries in
+   blocks -- LTE_POOL_BLOCK entries (more where the vector has more than
+   LTE_POOL_BLOCKS of them), on the pool from LTE_POOL_MIN entries -- each
+   block's verdict and maxima by its index */
+enum lte_pool { LTE_POOL_BLOCK = 8192, LTE_POOL_MIN = 65536, LTE_POOL_BLOCKS = 1024 };
+enum lte_pass {
+    LTE_PASS_CHARGE = 0, LTE_PASS_DROP = 1, LTE_PASS_PUT = 2, LTE_PASS_REF = 3, LTE_PASS_FILL = 4,
+    LTE_PASS_TOL = 5, LTE_PASS_QUOT = 6, LTE_PASS_MAX = 7
+};
+
+typedef struct {
+    lte_t *s;                  /* the error test's state */
+    int op;                    /* the pass, enum lte_pass */
+    long r;                    /* the reference row (LTE_PASS_DROP, LTE_PASS_PUT) */
+    long len, blk, nb;         /* the pass's entries, a block's, the blocks */
+    int xcopy;                 /* LTE_PASS_DROP: the reduced vector into `x` too */
+    int last;                  /* LTE_PASS_QUOT: each block's maximum too */
+    long cut;                  /* LTE_PASS_REF, LTE_PASS_FILL: sigglobal's first group's
+                                  end */
+    double floor;              /* LTE_PASS_TOL: the charge floor, chgtol / h1 */
+    double gmx[2];             /* LTE_PASS_FILL: each group's maximum */
+    double bmax[2][LTE_POOL_BLOCKS];          /* each block's maxima (by group) */
+    unsigned char bhas[2][LTE_POOL_BLOCKS];   /* LTE_PASS_REF: the block holds the
+                                                 group */
+    unsigned char bok[LTE_POOL_BLOCKS];       /* a scan's verdict, by block */
+} lte_job_t;
 
 /* pcx_lte's result, left in `status` too (`_tran_lte_c.BAIL` names the
    bails from these): */
