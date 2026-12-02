@@ -6854,3 +6854,28 @@ the transient together: 20.5 s faster on ibmpg6t
 replaced call needs 60-72 % less memory than numpy's; in interleaved
 pairs the whole run's peak +0.3 % on 3t and lower on 4t and 6t, the
 DC's 2.6-3.2 % lower.
+
+## MV: the allocator's thresholds held at 4 MB by default (2026-12-02)
+
+### `_malloc.fix()` (`pycircuit.circuit`'s import; `PYCIRCUIT_MALLOC_DYNAMIC`)
+
+2026-12-02 (`doc/hdl_roadmap_260824.md`, 370).  glibc decides by itself
+whether a large block comes from fresh mapped pages or from the heap,
+and moves that limit up as the process frees large blocks.  On a large
+power grid this made the memory peak a toss: ibmpg3t's whole-run peak
+landed on one of two levels ~100 MB apart on identical code, by how the
+heap happened to be laid out at the end of the DC, and a change that
+allocated a little differently could read as costing 1 % of memory it
+did not use.  Importing `pycircuit.circuit` now holds both of glibc's
+limits -- blocks of 4 MB and up mapped, the heap's top handed back past
+8 MB -- so a grid's vectors and factors never fragment the heap, while
+a small circuit's step matrices are still reused from it (held at 128
+KB, every Radau step's mid-size arrays became fresh mappings and Radau
+ran 1.2 % slower over the 27 gold decks, rich3 6 %).  The answers are
+the same bytes.  Measured on the six IBM grids: every peak lower or
+equal (3t's end 9 139 -> 9 020 MB, the DC's 2 568 -> 2 430 MB) and the
+toss gone, the wall +0.8 % (median); the gold decks' time unchanged
+(the deck default 1.0011, Radau 0.9997).  `PYCIRCUIT_MALLOC_DYNAMIC=1`
+leaves glibc its own adjustment; `PYCIRCUIT_MALLOC_PIN=1` (the timing
+harnesses; the `_malloc` section of 2026-10-21) and a threshold the
+user set work as before.

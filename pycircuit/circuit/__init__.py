@@ -1,7 +1,8 @@
-## THE ALLOCATOR'S MODE (2026-10-21): with env `PYCIRCUIT_MALLOC_PIN=1` glibc's
-## malloc thresholds are pinned before anything allocates an array, so a
-## process's speed does not depend on its allocation history (`_malloc`; the
-## timing harnesses set it).
+## THE ALLOCATOR'S MODE: glibc's malloc thresholds are held before anything
+## allocates an array -- at 4 MB by default, at 32 MB with env
+## `PYCIRCUIT_MALLOC_PIN=1` (the timing harnesses), left to glibc with
+## `PYCIRCUIT_MALLOC_DYNAMIC=1` -- so a process's speed and peak do not depend
+## on its allocation history (`_malloc`; roadmap 158, 370).
 from . import _malloc  # noqa: F401 (imported for its effect)
 from .circuit import *
 from .elements import *

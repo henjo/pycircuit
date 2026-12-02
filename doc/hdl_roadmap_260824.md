@@ -18506,3 +18506,74 @@ code's two runs within 0.03 % on every grid.  (4t's first set: its base runs 1.5
 own line 0.33 % -- measured again as the plan provides, decided by the re-measure; a run spanning a laptop suspend
 voided before it.)  DC and transient in those pairs: 3t -10.8 / -12.8 s, 6t -19.9 / -23.5 s, 4t -11.0 / -16.2 s;
 every digest the census's.
+
+## 2026-12-02 — 370. MV: glibc's malloc thresholds held at 4 MB by default -- a grid's peak no longer a heap toss
+
+**Why**  ibmpg3t's whole-run peak sat on one of two levels ~80-105 MB apart on identical code (plan 261 L45,
+tc/plan_l45_pk.md): with glibc's dynamic thresholds (every freed mapped block of up to 32 MB raises the mmap threshold
+to its size), ~1.0-2.4 GB of a grid's large blocks came to live inside the heap with 460-580 MB of it free and
+fragmented, and how the heap lay at the end of the DC picked the level.  Same-code spreads of that size had voided or
+confused memory lines before (L42 4t DC +4.4 %, L43 4t 1.58 %, L44 3t 0.75 %), and IM (371) was refused on 3t's end
+peak +1.16 % against its 1 % line: the new import tilted the toss, it keeps nothing more alive (tracemalloc 313.0
+against 312.9 MB).  Any held value switches glibc's adjustment off.
+
+L46 (tc/plan_l46_mt.md) measured the mmap threshold held at 128 KiB (`MALLOC_MMAP_THRESHOLD_`) on the six grids: every
+peak lower (end -0.9 .. -4.2 %, DC -0.6 .. -13.8 %), the toss gone, wall +0.98 % median (line +1.0).  L47 (plan_l47_mf)
+made that pycircuit's default (`mallopt` at import, trim 128 KiB as well) and refused it on the gold decks: Radau's
+27 summed +1.16 % (line 1.01), rich3 +6.2 % (line 1.05) -- every block >= 128 KiB a fresh mapping, and a Radau step
+allocates mid-size dense arrays.  L48 (plan_l48_mv) screened larger values on the six decks L47 slowed most (Radau,
+three rounds, by a rule written first: the smallest mmap threshold with the six summed <= 1.003 and rich3 <= 1.01):
+128 KiB 1.031 / 1.057, 128 KiB with trim 256 MiB 1.032 / 1.061 (the cost is the mmap threshold, not trim), 512 KiB
+1.029 / 1.058, 1 MiB 1.014 / 1.014, 2 MiB 1.006 / 1.008, **4 MiB 1.000 / 1.004**, 8 MiB 0.997 / 0.996.  Chosen: 4 MiB,
+trim 8 MiB (glibc's own pairing).
+
+**What.**  `pycircuit/circuit/_malloc.py`: three modes, chosen when `pycircuit.circuit` is imported.  FIXED, the
+default: `fix()` holds `FIXED_MMAP_THRESHOLD` 4 MB and `FIXED_TRIM_THRESHOLD` 8 MB -- a block of 4 MB and up (a large
+circuit's vectors and factors) is its own mapping, returned when freed, so it never fragments the heap; a smaller one
+(a small circuit's step matrices) is reused from the heap.  PINNED (`PYCIRCUIT_MALLOC_PIN=1` or `pin()`, 32 MB / 256
+MB, roadmap 158) as before, the timing harnesses' mode; `pin()` also from FIXED, `fix()` never undoes a pin.
+DYNAMIC (`PYCIRCUIT_MALLOC_DYNAMIC=1`): nothing set.  A threshold the user set (the four `MALLOC_*_` variables or a
+`glibc.malloc.` tunable) wins in every mode.  `STATUS`: 'dynamic', 'fixed', 'pinned', 'user', 'not glibc',
+'refused'.  Every answer is the same bytes in every mode.
+
+**Tests.**  test_malloc_pin (6, was 3): a fresh process per case reads glibc's count of mapped chunks
+(`mallinfo2().hblks`) across a 24 MB array, an 8 MB array after it is freed, a 1 MB array, and the heap's size across
+32 MB freed at its top in 65 KB blocks (the collector run first and held off, the pointers' list made first): the
+default 'fixed' (mapped, mapped, heap, trimmed); DYNAMIC (the 8 MB and 1 MB from the heap); `fix()` from DYNAMIC; pinned
+by env, by env over DYNAMIC and by `pin()` (all heap, untrimmed); `fix()` after a pin; a user's threshold over
+the default, PIN and `pin()`.  Bitten, each alone: the import not fixing, trim held at 256 MB, mmap at 32 MB, at 128
+KB, at 16 MB, `pin()` refused after `fix()`, `fix()` undoing a pin, the user's setting ignored, DYNAMIC ignored,
+DYNAMIC over PIN -- 10 of 10 caught (on wt8 and again on this tree).  The
+suite 6 965 passed, 10 skipped, 3 xfailed (the last commit's 6 960, 10, 5: the 3 new tests; test_jax_pcnr's two cold
+starts xfail only off the GPU backend, which this run had -- 7 passed under either allocator mode).
+
+**Measured** (L48, 2026-12-02 15:27-17:50; p261/l48; pinned 0-15, 13 GB scope, quiet-gated, perf stat; no
+suspend, no OOM, no error; one build both sides, D / B = `PYCIRCUIT_MALLOC_DYNAMIC=1`; lines L47's and L46's,
+unchanged).
+
+The 27 gold decks, each a fresh process, a warm round and three interleaved: every digest, step, rejection and Newton
+count the same in all four rounds, both methods.  Summed solves 4 MB / dynamic, median of the rounds: the deck default
+**1.0011**, Radau **0.9997** (line 1.01); no deck of >= 0.2 s above 1.05 (the largest Radau 1.013 e1480 0.21 s, rich3
+1.006; the deck default ring 1.023); the peaks (line +10 %) Radau rich3 278 -> 266 MB (-4.4 %), arom -3.7 %, gm19
+-3.4 %, gm1 -2.1 %, the largest rise opampal's default +1.8 %.
+
+The six IBM grids (B V V B / V B B V; a 4 MB run's peaks against the lower dynamic run's; lines run +1 %, DC +4.2 %,
+import +3 %):
+
+| grid | end peak | DC peak | import peak | wall 4 MB / dynamic - 1 |
+|---|---|---|---|---|
+| 1t | 1 955 -> 1 954 / 1 955 | 1 017 -> 1 018 / 1 017 | 411 -> 411 | +0.91 / +1.82 % |
+| 2t | 1 507 -> 1 459 / 1 455 (-3.2 %) | 442 -> 418 / 419 (-5.2 %) | 147 -> 147 | +2.03 / +1.75 % |
+| 3t | 9 139 -> 9 018 / 9 022 (-1.3 %) | 2 568 -> 2 434 / 2 427 (-5.2 %) | 589 -> 580 / 582 | +2.38 / +0.55 % |
+| 4t | 11 314 -> 11 106 / 11 111 (-1.8 %) | 2 927 -> 2 806 / 2 808 (-4.1 %) | 692 -> 683 | +0.55 / +0.64 % |
+| 5t | 7 796 -> 7 643 / 7 625 (-2.0 %) | 2 331 -> 2 172 / 2 164 (-6.8 %) | 711 -> 703 | +0.89 / +0.47 % |
+| 6t | 11 121 -> 10 998 / 11 000 (-1.1 %) | 3 368 -> 3 248 / 3 243 (-3.6 %) | 1 139 -> 1 075 (-5.6 %) | +0.51 / -0.60 % |
+
+The wall's median over the twelve pairs **+0.76 %** (line +1.0); no grid above +3 % in both (the falls in brackets: the
+smaller of the two runs').  Every run's wave and DC digests, steps, factorizations, kept hits and fallbacks the
+census's; user instructions the same within 0.1 % on 2t-6t (1t +1.0 / +1.9 %).  The cost is the kernel's: a grid's
+vectors of n doubles (3t: 8 MB) are mappings -- minor faults x1.3-1.7 on 2t-6t, system time +0.2..+1.7 s a run, the
+DC +1.2..+3.8 % on 3t-6t.  2t's first four failed the plan's instrument (the 4 MB runs' end peaks 0.88 % apart
+against a third of the line): measured again as the plan provides and decided by the re-measure (the first four
+lower as well: end 1 458 / 1 471 against 1 515 MB).  Against L46's 128 KiB the 4 MB setting keeps most of the peaks'
+fall (3t end 8 986 against 9 018-9 022 MB, DC 2 402 against 2 427-2 434) and costs less wall (median +0.98 % there).
