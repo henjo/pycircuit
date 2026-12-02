@@ -515,6 +515,9 @@ class _RecordPath(Exception):
 #: `_Take`'s kinds: a line's first letter -> its bank (0 R, 1 C, 2 I)
 _TAKE_KIND = {'r': 0, 'c': 1, 'i': 2}
 
+#: `_Take._value`'s mark of a text not yet read
+_UNREAD = object()
+
 
 class _Take:
     """`spicenetlist.read`'s `take` under bulk: a TOP-LEVEL line that
@@ -531,7 +534,8 @@ class _Take:
     the record path: a line holding a character `_items` reads apart (``(
     ) , = { } ' "``), an expression, a parameter, r = 0, a '.' in a name or
     a node, any other form.  `mark()`: the lines of each bank's kind taken
-    so far."""
+    so far.  A value's text is read once (`_value`): a power grid writes a
+    few hundred values millions of times (ibmpg6t: 997 texts)."""
 
     _APART = re.compile(r'[(),={}\'"]')
 
@@ -541,13 +545,27 @@ class _Take:
         self.value = (array('d'), array('d'), array('d'))
         self.names = array('q')
         self.zero_edges = False         # a pulse taking an edge from .tran
-        self._mark = (0, 0, 0)
+        self._count = [0, 0, 0]         # the lines of each kind taken
+        self._num = {}                  # a value's text -> `_value`'s answer
         self.shorts = shorts
         self.sa, self.sb = [], []
         self.short_names = array('q')
 
+    #: `_value` remembers at most this many texts
+    NUMBERS_HELD = 1 << 16
+
     def mark(self):
-        return self._mark
+        return tuple(self._count)
+
+    def _value(self, raw):
+        """The value of the text `raw` (lower case) as `spicecard.number`
+        reads it, or None where it is not a number."""
+        v = self._num.get(raw, _UNREAD)
+        if v is _UNREAD:
+            v = spicecard.number(raw) if spicecard._NUMBER.match(raw) is not None else None
+            if len(self._num) < self.NUMBERS_HELD:
+                self._num[raw] = v
+        return v
 
     def __call__(self, text, head):
         if head[0] == 'v':
@@ -567,9 +585,7 @@ class _Take:
         self.b[k].append(self.interned.setdefault(n2, n2))
         self.value[k].extend(vals)
         self.names.append(hash(name))
-        m = list(self._mark)
-        m[k] += 1
-        self._mark = tuple(m)
+        self._count[k] += 1
         return True
 
     def _plain(self, text, k):
@@ -579,10 +595,9 @@ class _Take:
         words = text.split()
         if len(words) != 4:
             return None
-        raw = words[3].lower()
-        if spicecard._NUMBER.match(raw) is None:
+        v = self._value(words[3].lower())
+        if v is None:
             return None
-        v = spicecard.number(raw)
         if k == 0 and v == 0:
             return None
         return words[0].lower(), words[1].lower(), words[2].lower(), (v,)
@@ -595,8 +610,8 @@ class _Take:
         words = text.split()
         if len(words) != 4:
             return False
-        raw = words[3].lower()
-        if spicecard._NUMBER.match(raw) is None or spicecard.number(raw) != 0:
+        v = self._value(words[3].lower())
+        if v is None or v != 0:
             return False
         name, n1, n2 = (w.lower() for w in words[:3])
         if '.' in name or '.' in n1 or '.' in n2:
@@ -618,13 +633,14 @@ class _Take:
         if params or len(words) < 4 or any(w[0] in '{\'"' for w in words[:3]):
             return None
         rest = [w.lower() for w in words[3:]]
-        if rest[0] != 'pulse' and spicecard._NUMBER.match(rest[0]):
+        if rest[0] != 'pulse' and self._value(rest[0]) is not None:
             rest = rest[1:]             # a DC value: none beside a waveform
-        if (len(rest) != 8 or rest[0] != 'pulse'
-                or any(spicecard._NUMBER.match(w) is None for w in rest[1:])):
+        if len(rest) != 8 or rest[0] != 'pulse':
             return None
-        return (words[0].lower(), words[1].lower(), words[2].lower(),
-                [spicecard.number(w) for w in rest[1:]])
+        vals = [self._value(w) for w in rest[1:]]
+        if any(v is None for v in vals):
+            return None
+        return words[0].lower(), words[1].lower(), words[2].lower(), vals
 
     def check(self, names, tran, printed=()):
         """Why the record path's circuit could differ (None: it cannot):

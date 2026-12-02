@@ -319,6 +319,12 @@ def _strip_comments(line):
     s = line.rstrip('\n')
     if s.lstrip().startswith('*'):
         return ''
+    ## A LINE WITH NO `;` AND NO `$` IS ITS OWN TEXT: the walk below breaks
+    ## only on those two, so without them it appends every character, quoted
+    ## or not (a power grid's lines: ibmpg6t's 4.8 M took 13.5 s walked,
+    ## 0.6 s so)
+    if ';' not in s and '$' not in s:
+        return s
     out, quote = [], None
     for ch in s:
         if quote:

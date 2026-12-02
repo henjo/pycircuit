@@ -18577,3 +18577,50 @@ DC +1.2..+3.8 % on 3t-6t.  2t's first four failed the plan's instrument (the 4 M
 against a third of the line): measured again as the plan provides and decided by the re-measure (the first four
 lower as well: end 1 458 / 1 471 against 1 515 MB).  Against L46's 128 KiB the 4 MB setting keeps most of the peaks'
 fall (3t end 8 986 against 9 018-9 022 MB, DC 2 402 against 2 427-2 434) and costs less wall (median +0.98 % there).
+
+## 2026-12-02 — 371. IM: the netlist import's plain lines read plainly -- a power grid's 4.8 M lines, 49 s -> 19 s
+
+**Why**  The census's import (`import_netlist(..., strict=False, merge_shorts=True)`, the bulk read) was 48.5 s of
+ibmpg6t's ~315 s run and 18.4 s of 3t's, all of it Python walking the file line by line.  Plan 261 L44
+(tc/plan_l44_im.md) timed it phase by phase without a profiler (the pieces summed to the read within 1.2 %): on 6t
+`_strip_comments` 13.4 s (a walk over every character of every line), `_Take` 25.4 s (pulse lines' `_items` 5.3 s,
+the value texts read 5.7 s), the banks 6.6 s, the `*comp` scan 2.0 s.  Each piece's rewrite, alone and on every line
+of the grid, gave the same output: strip 13.46 -> 0.64 s, the scan 1.39 -> 0.11, `_Take` 24.61 -> 10.91 (the banks'
+coding by `dict.fromkeys` was slower: dropped).  Lines written before a prototype: import saved >= 20 s (6t) and >= 7 s
+(3t) in both of a same-session pair, every imported circuit byte for byte, every census run's bytes, the peaks within
+the item lines.
+
+**What.**  `spicecard._strip_comments`: a line with no `;` and no `$` is its own text (the walk breaks only on those
+two; with neither it appends every character, quoted or not).  `spicenetlist._items`: a line holding none of
+`= { } ' "` is plain -- every character is a word's or a separator's -- and its words are the non-empty runs between
+`[\s(),]+`; every caller.  `spicenetlist._read_file`'s `*COMP` scan: one compiled pattern, tried only on a line
+holding a `*`.  `spice_import._Take`: a value's text read once (`_value`: text -> `spicecard.number`'s value or None,
+at most `NUMBERS_HELD` = 65 536 texts held; ibmpg6t writes 997), the marks counted in a list.
+
+**Tests.**  test_reader_plain_paths (new, 63): the strip against a copy of the walk on lines built to reach both paths
+(quotes, `;`, `$`, a leading `*`, tabs, trailing spaces); `_items`' plain form against the token path with the plain
+test switched off (`_NOT_PLAIN` matching nothing) on built lines and a seeded fuzz (seed 370); the scan against the
+pattern on every line; `_Take._value` against `number` (with `NUMBERS_HELD` 2 and the default: the cap reached);
+`_Take` takes only numbers.  Bitten, each alone: the strip without its `;` test, without its `$` test; each of
+`= { } ' "` dropped from the plain test; the comma no separator; the scan only at a line's start; the value without
+its number test; the marks not counted; a pulse with a value that is no number taken; a 0 V short of any value -- 13
+of 13 caught (L44, on this code).  The reader's tests (test_reader_plain_paths, test_spicecard, test_spicenetlist,
+test_spice_import) 268 passed.  The suite 7 028 passed, 10 skipped, 3 xfailed (MV's 6 965 and the 63 new).
+
+**Measured.**  The imported circuit (a digest of every element's name, class, nodes and parameters, the node list,
+every bank's nodes and arrays as bytes, `tran`, `ic`, `nodeset`, `temp`, `options`, `merged`, `report`, `bulk_read`,
+`gmin`; a refusal by its type and message), the main tree's against the build's: 356 of 356 equal -- the 49
+xyce_regression decks and 36 under `benchmarks/runs` x 4 import variants, the 8 IBM netlists x 2.
+
+The census in same-session pairs (pinned, 13 GB scope, quiet-gated, perf stat; L44, the allocator's dynamic mode):
+the import 6t 48.5 -> 19.3 s (saved 29.2 / 29.3 s), 3t 18.4 -> 7.1 s (11.3 / 11.0 s); user instructions 6t -15.9 %, 3t
+-7.9 %; every run's wave and DC digests, steps, factorizations, kept hits and fallbacks the census's.  Memory there:
+6t met every line, but 3t's whole-run peak read +1.16 / +1.17 % against the 1 % line and IM was refused.  L45 (plan
+261 L45) found why: the import keeps nothing more alive (tracemalloc after the import 313.0 against 312.9 MB), and
+3t's peak sits on one of two levels ~100 MB apart on either code, set by glibc's heap by the end of the DC -- the new
+import made the high one likelier.  With the allocator's thresholds held (roadmap 370: 4 MB, the default) the
+toss is gone, and IM measured again on its unchanged lines on top of it (plan 261 L48, step C; pinned, perf stat,
+3t G M M G, 6t M G G M): import saved 3t 11.1 / 11.1 s (18.2 -> 7.1 s), 6t 29.3 / 29.2 s (48.6 -> 19.3-19.5 s); the
+peaks x0.9914 .. x1.0049 (import, DC, run; lines 1.03, 1.042, 1.01); the same code's two runs within 0.86 % (the
+import's peak; the run's 0.21 %); user instructions 3t -7.9 %, 6t -15.9 %; every byte the census's.  (L46 had
+measured it the same under 128 KiB held: saved 11.1 / 11.1 s, 29.6 / 29.3 s, peaks x0.9991 .. x1.0035.)

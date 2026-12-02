@@ -6879,3 +6879,22 @@ toss gone, the wall +0.8 % (median); the gold decks' time unchanged
 leaves glibc its own adjustment; `PYCIRCUIT_MALLOC_PIN=1` (the timing
 harnesses; the `_malloc` section of 2026-10-21) and a threshold the
 user set work as before.
+
+## IM: the netlist import's plain lines read plainly (2026-12-02)
+
+### `spicecard._strip_comments`, `spicenetlist._items` and `_read_file`'s `*COMP` scan, `spice_import._Take`
+
+2026-12-02 (`doc/hdl_roadmap_260824.md`, 371).  Importing the largest IBM
+power grid (ibmpg6t, 4.8 million lines) took 48.5 s, about a sixth of a
+whole run, every second of it Python reading the file a line at a time.
+Most of those lines are plain -- `R12 n1 n2 0.5`, a pulse source with
+numbers in brackets -- and three readers treated each one as if it might
+hold anything: the comment stripper walked every character, the item
+reader tokenized every word, and every value's text was parsed again
+though a grid writes only a few hundred distinct values millions of
+times.  Now a line with no `;` and no `$` is its own text, a line with
+none of `= { } ' "` is split on its separators, and a value's text is
+read once.  The imported circuit is the same byte for byte on every
+netlist the project imports (356 of 356).  The import: ibmpg6t 48.5 ->
+19.3 s, ibmpg3t 18.4 -> 7.1 s.  Measured with the allocator's thresholds
+held (`## MV`): every peak within 0.5 % of the old import's.

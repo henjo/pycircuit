@@ -93,6 +93,16 @@ _ITEM = re.compile(r"""
   | (?P<sep>[\s(),]+)
 """, re.VERBOSE)
 
+#: The characters `_ITEM` reads other than in a word or a separator: a
+#: line holding none of them is plain (`_items`).
+_NOT_PLAIN = re.compile(r'[={}\'"]')
+
+#: `_ITEM`'s separators.
+_SEP = re.compile(r'[\s(),]+')
+
+#: The regression suite's `*COMP` line.
+_COMP = re.compile(r'\s*\*\s*comp\b(.*)', re.IGNORECASE)
+
 #: A `.print` line's items: `v(a,b)` and `{...}` whole.
 _PRINT_ITEM = re.compile(r"""
     (?P<expr>\{[^}]*\})
@@ -112,6 +122,12 @@ _OPTIONS = ('options', 'option', 'opt', 'opts')
 def _items(text, where):
     """`text`'s words and its `name=value` parameters (a name lower case,
     a value raw)."""
+    ## A PLAIN LINE -- none of `= { } ' "` -- has no expression and no
+    ## assignment, and each of its characters is either a word's or a
+    ## separator's: `_ITEM` reads its words as the runs between separators
+    ## (ibmpg6t's 761 484 pulse lines: 6.1 s by the tokens, 2.6 s so).
+    if _NOT_PLAIN.search(text) is None:
+        return [w for w in _SEP.split(text) if w], {}
     toks, pos = [], 0
     while pos < len(text):
         m = _ITEM.match(text, pos)
@@ -224,9 +240,10 @@ def _read_file(net, path, title, seen, stack, take=None):
     net.files.append(path)
     with open(path, errors='replace') as fh:
         for n, line in enumerate(fh, 1):
-            m = re.match(r'\s*\*\s*comp\b(.*)', line, re.IGNORECASE)
-            if m:
-                net.comps.append((m.group(1).strip(), Where(path, n)))
+            if '*' in line:             # (only such a line can be one)
+                m = _COMP.match(line)
+                if m:
+                    net.comps.append((m.group(1).strip(), Where(path, n)))
     skipping = None                     # a `.control` block's start
     for text, here, lineno in spicecard._numbered_lines(path, title=title):
         head = text.split(None, 1)[0].lower()
