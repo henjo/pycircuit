@@ -275,7 +275,8 @@ def jacobian_structure(cir, iref):
         rows = numpy.concatenate([numpy.asarray(a, dtype=numpy.intp) for a, _b in rc])
         cols = numpy.concatenate([numpy.asarray(b, dtype=numpy.intp) for _a, b in rc])
         flats.append(rows * n + cols)
-    r, c = numpy.divmod(numpy.unique(numpy.concatenate(flats)), n)
+    from pycircuit.circuit import _keys
+    r, c = numpy.divmod(_keys.unique(numpy.concatenate(flats)), n)
     keep = (r != iref) & (c != iref)
     r, c = r[keep], c[keep]
     r = r - (r > iref)
@@ -313,11 +314,12 @@ def stamped_places(cir, iref, rows, cols, methods=('G', 'C')):
             flats.append(numpy.asarray(mp.flat, dtype=numpy.intp))
     except Exception:                                   # noqa: BLE001 -- no plan: no trial
         return None
-    pos = numpy.unique(numpy.concatenate(flats))
+    from pycircuit.circuit import _keys
+    pos = _keys.unique(numpy.concatenate(flats))
     rows = numpy.asarray(rows, dtype=numpy.intp)
     cols = numpy.asarray(cols, dtype=numpy.intp)
     full = (rows + (rows >= iref)) * n + (cols + (cols >= iref))
-    return numpy.isin(full, pos)
+    return _keys.isin(full, pos)
 
 def remove_row_col(matrices, n, toolkit):
     result = []

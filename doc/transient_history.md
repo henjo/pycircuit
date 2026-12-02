@@ -6834,3 +6834,23 @@ Measured on the tree against d305d61d at 10 ns: ibmpg6t
 0.952x, 3t 0.964x, 4t 0.977x, 2t 0.935x, 1t 0.963x, 5t 0.880x (its base
 ran slow: 0.953x against CH's census of the same tree), 4-7 % fewer
 instructions, up to 196 MB less peak memory.
+
+## UN: the structural keys' unique by a sort (2026-12-02)
+
+### `_keys.unique`, `_keys.isin` (`analysis.jacobian_structure`, `stamped_places`; `_stamp_plan.places`; `_dc_newton_c._klu_bind`; `_tran_branch._plan_nonzeros`)
+
+2026-12-02 (`doc/hdl_roadmap_260824.md`, 369).  numpy 2.5's plain
+`np.unique` finds distinct values with a hash table; on the matrix
+pattern of a large circuit -- about 14 million integer keys on ibmpg6t --
+that is ~25 times slower than sorting the keys and keeping the first of
+each run, which gives the same array.  The DC operating point and the
+transient's set-up made it several times (directly and inside
+`np.isin`).  The places that make a circuit's pattern now ask
+`_keys.unique` / `_keys.isin`, which return numpy's arrays byte for byte
+for integer input and hand anything else to numpy.  The answers are the
+same bytes.  Measured on the tree against 6ec9198a at 10 ns, the DC and
+the transient together: 20.5 s faster on ibmpg6t
+(286.0 -> 265.5 s), 8.6 s on ibmpg3t, 15.4 s on 4t, 12.2 s on 5t.  Each
+replaced call needs 60-72 % less memory than numpy's; in interleaved
+pairs the whole run's peak +0.3 % on 3t and lower on 4t and 6t, the
+DC's 2.6-3.2 % lower.

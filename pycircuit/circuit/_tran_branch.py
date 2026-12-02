@@ -379,7 +379,8 @@ def _plan_nonzeros(cir, C):
     if kept is not None and kept[0] is mp.flat:
         upos = kept[1]
     else:
-        upos = np.unique(mp.flat)
+        from pycircuit.circuit import _keys
+        upos = _keys.unique(np.asarray(mp.flat))
         _UPOS[0] = (mp.flat, upos)
     if upos.size and not 0 <= int(upos[0]) <= int(upos[-1]) < n * n:
         return None

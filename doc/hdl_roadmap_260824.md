@@ -18440,3 +18440,69 @@ loop's counters present: Q0's first try's lesson held); every grid's wave and DC
 kept hits, fallbacks and path counters the base's, the errors against the benchmark the same; VmHWM 0 .. -1.7 %
 (1t..6t 1 965 -> 1 962, 1 534 -> 1 514, 9 257 -> 9 189, 11 325 -> 11 227, 7 884 -> 7 883, 11 385 -> 11 189 MB);
 user instructions 4.0-7.1 % fewer (6t -228 G), cycles 1.2-4.1 % fewer -- the tables' traffic.
+
+## 2026-12-02 — 369. UN: the structural keys' unique by a sort -- numpy's plain unique hashes, ~25x slower on a grid's pattern
+
+**Why**  Plan 261 L41 (SU, tc/plan_l41_su.md) measured the transient's set-up on the IBM grids at 6ec9198a: the window
+before the C loop's one entry, 16.5 s (3t) and 16.9 s (6t), attributed by cProfile per phase.  Its largest single
+cost, and the DC's: numpy 2.5.2's plain `np.unique(x)` (no index, inverse or counts asked; also `np.isin`'s inner
+unique of its second argument) goes through `_unique_hash` and then sorts; on the structural keys (row x n + column,
+int64, 14.2 M on 6t) a sort and a neighbour mask is ~25x faster with the same bytes (L41 ub.py, 11.3 M keys: 4.78 s
+against 0.19 s).  np.unique was 5.6 / 2.8 s of the set-up (6t / 3t) and 19.8 / 10.6 s of the DC.  On SU's own line
+(transient only, 6 s / 3.5 s) it is under (~5.4 / ~2.7 s), not moved; Andreas: "U, whole-run line" -- its own item, a
+line over the DC and the transient set before a prototype (plan L42, tc/plan_l42_un.md): (dc_s + tran_s) saved >= 15 s
+on 6t and >= 8 s on 3t in both pairs, every digest the base's, VmHWM <= +1 %, fewer instructions; build if met.
+Measured (pinned, perf stat, 3t B V V B, 6t V B B V): 3t 10.5 / 10.3 s, 6t 20.6 / 22.9 s; the DC 43.6 -> 34.0 s (3t),
+40.5-42.6 -> 24.8-24.9 s (6t); the same bytes; VmHWM -0.3 .. -2.9 %.  3t's transient moved only ~0.8 s in the pairs
+against ~2.3 s projected: a stamp-only split (L41's su.py) put the set-up at 16.46 -> 14.26 s as projected, the loop
+unchanged across sessions -- the pairs' loop spread.
+
+**What.**  `pycircuit/circuit/_keys.py`: `unique(x)` -- an integer ndarray (kind i / u) sorted (`np.sort(x,
+axis=None)`, a copy) and the first of each run kept: np.unique's values, dtype and shape; anything else to
+np.unique.  `isin(a, b)` -- integer ndarrays of one dtype, `a` not 0-d: `unique(b)`, `searchsorted`, clamped,
+equality: np.isin's boolean array; anything else to np.isin.  Used by the pattern's makers:
+`analysis.jacobian_structure`, `analysis.stamped_places` (its unique and isin), `_stamp_plan.places`,
+`_dc_newton_c._klu_bind` (isin), `_tran_branch._plan_nonzeros` (reached on ibmpg1t; a 3t, 4t or 6t run makes six
+calls, the other four sites).  The calls asking for an index, inverse or counts
+(`_tran_core._compact`, `_runs`, `_tran_sources._groups`, the branch components) already sort: untouched.
+`_tran_core._Flat.arrays`' own sort of the pattern is left: its one caller always gives `places`.  The same plain
+form on other paths' binds (`_tran_lte_c`, `_tran_radau`, `_tran_radau_c`, `_pcnr_c`, `_tran_result`) unmeasured,
+left.
+
+**Tests.**  test_keys (new, 30): unique and isin against numpy byte for byte (empty, one, negative, int32 2-D,
+uint8, all equal, 1e12 keys, int64 extremes; isin 1-D, 2-D a, empty a and b, past both ends, duplicates, one b, 1e12
+keys), every other input handed to numpy (floats with NaN, bool, list, masked; isin across dtypes, 0-d a, floats,
+list), the five makers call `_keys` and no numpy unique or isin (their AST), and a DC and a transient on two grids
+(`test_klu_order._layers(8)`: 0 V vias -- the stamped places tried, the DC's KLU bound -- and `_mesh(12)`) reach all
+five through `_keys` with numpy's hash table under none of them.  Bitten, each alone: unique keeping every key,
+dropping the first, isin unclamped, by order, an empty b all in, floats taken, isin across dtypes, the structure by
+np.unique, the bind by np.isin -- 9 of 9 caught.  Two pinned pairs re-recorded: the branch screen (its reference
+side holds `_plan_nonzeros`) and the DC base solve (its twin side holds `_klu_bind`); the C units unchanged, the
+twins' modules green first.
+
+**Measured.**  The gate against 6ec9198a: every comparison 0 differing (C against Python on the decks 13 x 27 runs
+and at size 3, tree against tree 116 runs, the path counters the same, the instrument 81 decks 0); VERDICT SAME: no
+C line changed.  The suite 6 960 passed, 10 skipped (and again before this commit, the same).  Ruff: no finding in
+the new files.
+
+The census (l42/build/cen, B = 6ec9198a, pinned 0-15, 13 GB scope, perf stat, every start at a 1-min load < 1.5,
+11-30 15:06-15:50), the DC and the transient together B -> N: **6t 286.0 -> 265.5 s (-20.5 s), 3t 245.9 -> 237.3 s
+(-8.6 s)** (lines 15 s, 8 s), 4t 305.1 -> 289.7 s (-15.4 s), 5t 196.1 -> 183.9 s (-12.2 s), 2t 32.9 -> 31.2 s, 1t
+6.5 s both; the DC alone 42.9 -> 24.8 s (6t), 43.6 -> 34.0 (3t), 54.9 -> 43.4 (4t), 27.0 -> 18.4 (5t), the import
+unchanged; every grid's wave and DC digests, steps, factorizations, kept hits and fallbacks the base's; user
+instructions 0.6-0.9 % fewer on 2t-6t (1t +0.4 %).
+
+Memory, measured twice.  The census's rule also asked each grid's VmHWM (after the DC and at the end) <= base + 1 %,
+one run a side: 3t's end peak read +1.19 % and 4t's DC peak +2.53 % -- inside what identical code had shown between
+census runs (4t's DC peak up to +4.4 %), but the line was the line: the build was refused (plan L42) and reverted.
+Plan L43 (tc/plan_l43_u2.md) measured memory again on lines sized first from the record (24 same-code pairs within one
+session: the end peak within 0.16 %, the DC's within 1.39 %).  (a) Every replaced call alone: its inputs captured on
+3t, 4t and 6t, each call run in fresh processes with the peak reset (/proc/self/clear_refs 5): the sort 60-72 % under
+numpy's at all 18 (6t: isin 148 against 523 MB, unique 180 against 484 MB; three repeats within 0.6 MB; line: at most
+1 % of the grid's DC peak over numpy's).  (b) Interleaved pairs in one session (3t B N N B, 4t N B B N, 6t B N N B;
+lines: the end peak <= B + 1 %, the DC's <= B + 4.2 %, in both pairs): the end peak 3t +0.30 / +0.32 %, 4t -0.13 /
+-0.12 % (the re-measure), 6t -0.45 / -0.41 %; the DC's 3t -2.6 / -2.6 %, 4t -2.6 / -2.6 %, 6t -3.2 / -3.2 %; the same
+code's two runs within 0.03 % on every grid.  (4t's first set: its base runs 1.58 % apart at the end, the instrument's
+own line 0.33 % -- measured again as the plan provides, decided by the re-measure; a run spanning a laptop suspend
+voided before it.)  DC and transient in those pairs: 3t -10.8 / -12.8 s, 6t -19.9 / -23.5 s, 4t -11.0 / -16.2 s;
+every digest the census's.

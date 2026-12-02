@@ -275,7 +275,8 @@ def _klu_bind(rec, sk):
     act_f = (r + (r >= iref)) * n + (c + (c >= iref))
     pat = core.arrays['pat']
     pr, pc = np.divmod(pat, n)
-    if not np.isin(pat[(pr != iref) & (pc != iref)], act_f).all():
+    from pycircuit.circuit import _keys
+    if not _keys.isin(pat[(pr != iref) & (pc != iref)], act_f).all():
         return False
     if rec.packed and not _packed_maps(rec, sk, act_f):
         return False

@@ -653,8 +653,9 @@ def places(cir, plan):
     if held is not None and held[0] is mps[0].flat and held[1] is mps[1].flat:
         return held[2]
     n = plan.n
-    u = np.unique(np.concatenate([np.arange(n, dtype=np.int64) * (n + 1)]
-                                 + [np.asarray(mp.flat, dtype=np.int64) for mp in mps]))
+    from pycircuit.circuit import _keys
+    u = _keys.unique(np.concatenate([np.arange(n, dtype=np.int64) * (n + 1)]
+                                    + [np.asarray(mp.flat, dtype=np.int64) for mp in mps]))
     plan.places = (mps[0].flat, mps[1].flat, u)
     return u
 
