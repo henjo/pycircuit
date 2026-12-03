@@ -17,7 +17,10 @@
    the bails above keep away (numpy's underflow ignored: the glue checks
    the error state). */
 #include <stdint.h>
+#include <string.h>
 #include <math.h>
+#include "pcx_abi.h"
+#include "pcx_vpool.h"
 #include "sources.h"
 
 /* `_BIG` of func.py and _stamp_plan.py: `_sin_scalar`'s guards and the
@@ -260,10 +263,70 @@ static int next_event(long kind, const double *p, long np_, double t, double *tn
    SOURCES_DONE: the answer written, `bad` -1.  A bail: `bad` the source;
    in SOURCES_U `out` may be partly summed, in SOURCES_NEXT `t_next` is
    not written -- the caller reads neither. */
+/* source k's value at `s->t`: its waveform's -- a grouped PULSE's from its
+   group's folded time and piece (THE PULSE GROUPS) -- the fast add's guard
+   on both values (the Python adds them so), then `float(a) + float(b)` into
+   `*v`.  0, or the bail: SOURCES_BAIL_PWL where a PWL answered a NaN, else
+   SOURCES_BAIL_VALUE */
+static long source_value(const sources_t *s, long k, double *v)
+{
+    const double t = s->t, *p = s->par + s->poff[k], a = s->a[k];
+    double b = 0.0;
+    long nan = 0;
+    int ok;
+    if (s->ng && s->grp[k] >= 0) {
+        b = pulse_at(p, s->gt[s->grp[k]], s->gpiece[s->grp[k]]);
+        ok = 1;
+    } else switch (s->kind[k]) {
+    case SOURCES_DC: ok = 1; break;
+    case SOURCES_SIN: ok = sin_f(p, t, &b); break;
+    case SOURCES_PULSE: ok = pulse_f(p, t, &b); break;
+    case SOURCES_PWL: ok = pwl_f(p, s->npts[k], t, &b, &nan); break;
+    case SOURCES_EXP: ok = exp_f(p, t, &b); break;
+    case SOURCES_AM: ok = am_f(p, t, &b); break;
+    case SOURCES_SFFM: ok = sffm_f(p, t, &b); break;
+    default: ok = 0;
+    }
+    if (!ok || !(-BIG < a && a < BIG && -BIG < b && b < BIG))
+        return nan ? SOURCES_BAIL_PWL : SOURCES_BAIL_VALUE;
+    *v = a + b;
+    return 0;
+}
+
+/* THE VALUES ON THE POOL (sources.h's job): the job's blocks [lo, hi) of
+   sources (a pool_range_t) -- each source's value into `val`, its verdict
+   into `vst`; every value `source_value`'s, whatever the thread */
+static void values_range(const void *jv, long lo, long hi)
+{
+    const sources_vec_t *j = (const sources_vec_t *) jv;
+    sources_t *s = j->s;
+    long b, k;
+    for (b = lo; b < hi; b++) {
+        long k1 = (b + 1) * j->blk < j->len ? (b + 1) * j->blk : j->len;
+        for (k = b * j->blk; k < k1; k++) s->vst[k] = source_value(s, k, &s->val[k]);
+    }
+}
+
+/* from PCX_VPOOL_MIN sources, `nthreads` >= 2, a pool and the buffers: the
+   values made on the pool -- 1 -- else 0, each made in the scatter's loop */
+static int values_pooled(sources_t *s)
+{
+    sources_vec_t j;
+    long nb;
+    if (!s->val || !s->vst) return 0;
+    j.s = s;
+    j.len = s->ns;
+    nb = pcx_vpool_blocks(s->pool_fn, s->nthreads, s->ns, &j.blk);
+    if (nb < 2) return 0;
+    pcx_vpool_go(s->pool_fn, s->nthreads, &s->pooled, (void *) values_range, &j, nb);
+    return 1;
+}
+
 long pcx_sources(sources_t *s)
 {
     const double t = s->t;
     long k;
+    int pooled;
     s->bad = -1;
     long g;
     if (s->mode == SOURCES_NEXT) {
@@ -297,32 +360,19 @@ long pcx_sources(sources_t *s)
     for (k = 0; k < s->n; k++) s->out[k] = 0.0;
     /* (THE PULSE GROUPS: each group's folded time and piece, once) */
     for (g = 0; g < s->ng; g++) pulse_piece(s->par + s->poff[s->gfirst[g]], t, &s->gt[g], &s->gpiece[g]);
+    /* (THE VALUES ON THE POOL: each source's value and verdict first, the
+       scatter after, below) */
+    pooled = values_pooled(s);
     for (k = 0; k < s->ns; k++) {
-        const double *p = s->par + s->poff[k], a = s->a[k];
-        double b = 0.0, v;
-        long nan = 0;
-        int ok;
-        if (s->ng && s->grp[k] >= 0) {
-            b = pulse_at(p, s->gt[s->grp[k]], s->gpiece[s->grp[k]]);
-            ok = 1;
-        } else switch (s->kind[k]) {
-        case SOURCES_DC: ok = 1; break;
-        case SOURCES_SIN: ok = sin_f(p, t, &b); break;
-        case SOURCES_PULSE: ok = pulse_f(p, t, &b); break;
-        case SOURCES_PWL: ok = pwl_f(p, s->npts[k], t, &b, &nan); break;
-        case SOURCES_EXP: ok = exp_f(p, t, &b); break;
-        case SOURCES_AM: ok = am_f(p, t, &b); break;
-        case SOURCES_SFFM: ok = sffm_f(p, t, &b); break;
-        default: ok = 0;
-        }
-        /* the fast add's guard, both values: the Python adds them so */
-        if (!ok || !(-BIG < a && a < BIG && -BIG < b && b < BIG)) {
+        double v = 0.0;
+        long why = pooled ? (long) s->vst[k] : source_value(s, k, &v);
+        if (why) {
             s->bad = k;
-            return s->status = nan ? SOURCES_BAIL_PWL : SOURCES_BAIL_VALUE;
+            return s->status = why;
         }
-        /* `float(a) + float(b)`, then the scatter as the Python writes it
-           (`+= -v`) */
-        v = a + b;
+        if (pooled) v = s->val[k];
+        /* the scatter as the Python writes it (`+= -v`): a sum where
+           sources share a row, in the sources' order */
         if (s->isv[k]) {
             s->out[s->row2[k]] += -v;
         } else {

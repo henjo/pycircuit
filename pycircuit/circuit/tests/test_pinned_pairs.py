@@ -160,7 +160,9 @@ PAIRS = {
                'its scatter in element order from +0.0, and each `next_event`; it '
                'declines where the Python takes another route -- and where a waveform\'s '
                'class holds another `f` or `next_event` than these (or `_sin_scalar` another '
-               'body), at its build and at every use',
+               'body), at its build and at every use; from `PCX_VPOOL_MIN` sources the values '
+               'and verdicts on the pool, the scatter and the first bail in the sources\' order '
+               'on the caller (roadmap 375)',
         'reference': ['pycircuit.circuit.func:_sin_scalar',
                       'pycircuit.circuit.func:Sin.f', 'pycircuit.circuit.func:Sin.next_event',
                       'pycircuit.circuit.func:Pulse.f', 'pycircuit.circuit.func:Pulse.next_event',
@@ -1238,10 +1240,10 @@ PAIRS = {
 #: module as a script, after the twin was checked.
 RECORD = {
     'the controller law and its C': ('1524666662a6', '716b6f29ec13'),
-    'the stepping loop and its C': ('31357bd97386', '29c42f9460c7'),
-    'the predictor and its C': ('9e611c84de5a', '49df8eff4fb2'),
+    'the stepping loop and its C': ('31357bd97386', '21ba95156b76'),
+    'the predictor and its C': ('9e611c84de5a', '75ff231fe1f5'),
     'the branch screen and its C': ('ab462b53e8d9', 'c6a3d7888dea'),
-    'the sources and their C': ('635a8af4da45', '2ac53b5a61c6'),
+    'the sources and their C': ('635a8af4da45', 'a677ad14e1f7'),
     'the kernel call and the pass driver': ('ef3f2c059587', '5a9e89626ca0'),
     'the limiting loop and the walk': ('6100313c0fdb', 'b3cf8aef45d6'),
     'the limiter laws and their C prelude': ('9b7944f9c0dd', '89740e765ff7'),
@@ -1269,16 +1271,16 @@ RECORD = {
     'the stage block and its one pass': ('44fabd10376c', '24be0c26211b'),
     'the stage step map and its C': ('03f9482bdd72', 'c025357cb495'),
     'the KLU step map and its C': ('5b9b1f672523', '94dfea9dc33d'),
-    'the stage walk and its C': ('fc9149f0b806', '4dee38db4dd0'),
-    'the multistep walk and its C': ('f8ceafa5c424', 'bfc190fd2ca4'),
+    'the stage walk and its C': ('fc9149f0b806', '9ad1b3df1142'),
+    'the multistep walk and its C': ('f8ceafa5c424', '20ad36adde70'),
     'the multistep step map and its C': ('985dde19187d', 'd6c3dcf5119d'),
     'the stage readers and their one read': ('d25552fe5ede', '2798b147a3c5'),
     "numpy's solve and its kept LU": ('1f8908b895c7', '119066a97f50'),
     "the complex factor's CSC, SciPy's and numpy's": ('2e7218131272', '1eb473b35968'),
     'the readiness reads and their stamps': ('8ee74f103a32', '57a0514222cf'),
     'the behavioural source and its HDL form': ('eb811b119033', '6428eaf454a9'),
-    'the stage loop and its C': ('91d50c728a8a', 'a3da135b310b'),
-    'the transform loop and its C': ('231bcba1babb', '6c92b42918b4'),
+    'the stage loop and its C': ('91d50c728a8a', '9b3929dd0dad'),
+    'the transform loop and its C': ('231bcba1babb', '0939c03b1206'),
     'the pulse and its arrays': ('7bdf4ed87d73', '21f3cc79de17'),
 }
 

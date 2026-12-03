@@ -4,6 +4,7 @@
 #include <math.h>
 #include <fenv.h>
 #include "pcx_abi.h"
+#include "pcx_vpool.h"
 #include "pcx_minmax.h"
 #include "pcx_fenv.h"
 #include "pcx_dense.h"
@@ -34,6 +35,13 @@
 /* `transient.LAND_STRETCH` (test_loop_c holds the two together) */
 #define LAND_STRETCH 1.1
 #define COPY(dst, src, n) memcpy((dst), (src), (size_t) (n) * sizeof(double))
+/* the multistep step's copies of n (the attempt, the running maximum, the
+   point, the rings, the predictor's node): from PCX_VPOOL_MIN entries in
+   blocks on the pool (pcx_vpool.h), every byte a memcpy's; `s` the loop */
+#define PCOPY(dst, src, n) \
+    ((void) pcx_vpool_run(s->pool_fn, s->nthreads, &s->pooled, PCX_VPOOL_COPY, (dst), (src), (n)))
+/* the seed's finiteness scan, the same way: 1 where every entry is finite */
+#define PFINITE(v, n) pcx_vpool_run(s->pool_fn, s->nthreads, &s->pooled, PCX_VPOOL_FINITE, 0, (v), (n))
 /* a ring's logical slot r (0 the newest): its physical row under the
    rotation `ring_o` */
 static inline double *ring_slot(const loop_t *s, double *ring, long r)
@@ -144,9 +152,9 @@ static void attempt_made(loop_t *s, const loop_attempt_t *a, int judged, int acc
     branch_t *br = (branch_t *) s->branch;
     long n = s->n;
     if (!accepted) {
-        COPY(s->xatt, nt->xc, n);
-        COPY(s->qatt, nt->qj, n);
-        COPY(s->iqatt, nt->iqj, n);
+        PCOPY(s->xatt, nt->xc, n);
+        PCOPY(s->qatt, nt->qj, n);
+        PCOPY(s->iqatt, nt->iqj, n);
         s->xatt_p = s->xatt;
         s->qatt_p = s->qatt;
         s->iqatt_p = s->iqatt;
@@ -163,7 +171,7 @@ static void attempt_made(loop_t *s, const loop_attempt_t *a, int judged, int acc
     if (judged) {
         lte_t *le = (lte_t *) s->lte;
         if (s->keeps_run) {
-            COPY(s->run, le->out, n);
+            PCOPY(s->run, le->out, n);
             s->have_run = 1;
         }
         s->last_err = a->err;
@@ -329,7 +337,7 @@ static long take(loop_t *s, loop_attempt_t *a)
     pred_t *pr = (pred_t *) s->pred;
     sources_t *src = (sources_t *) s->src;
     branch_t *br = (branch_t *) s->branch;
-    long n = s->n, r, st;
+    long n = s->n, st;
     double h = a->h, h_last;
     const double *seed;
     a->tn = a->have_tn ? a->tn : a->t + h;
@@ -358,7 +366,7 @@ static long take(loop_t *s, loop_attempt_t *a)
     if (st == PRED_DONE) seed = pr->out;
     else if (st == PRED_NONE) seed = s->xlast;
     else return LOOP_BAIL_PRED;
-    for (r = 0; r < n; r++) if (!isfinite(seed[r])) return LOOP_BAIL_NEWTON;
+    if (!PFINITE(seed, n)) return LOOP_BAIL_NEWTON;
     if (s->walk) {
         /* (the walk's sources: the table's row, the Python's own vector) */
         nt->u = s->wu + s->wj * n;
@@ -659,16 +667,16 @@ static void accept_point(loop_t *s, const loop_attempt_t *a, const double *x, in
         double *o = s->XO + s->k * s->nout;
         long j;
         for (j = 0; j < s->nout; j++) o[j] = x[s->out_rows[j]];
-        COPY(s->X + (s->k % LOOP_XRING) * n, x, n);
+        PCOPY(s->X + (s->k % LOOP_XRING) * n, x, n);
     } else {
-        COPY(s->X + s->k * n, x, n);
+        PCOPY(s->X + s->k * n, x, n);
     }
     s->T[s->k] = tn;
     if (!s->have_hm || h < s->hmin) s->hmin = h;
     if (!s->have_hm || h > s->hmax) s->hmax = h;
     s->have_hm = 1;
     s->breaks += on_break;
-    if (copy_xlast) COPY(s->xlast, x, n);
+    if (copy_xlast) PCOPY(s->xlast, x, n);
     s->have_dt_last2 = s->have_dt_last;
     s->dt_last2 = s->dt_last;
     s->dt_last = h;
@@ -694,8 +702,8 @@ static void accept(loop_t *s, const loop_attempt_t *a)
     /* the rings (`_ring_push`): the newest first, the oldest dropped -- the
        oldest slot written, the rotation moved on (`ring_slot`) */
     s->ring_o = (s->ring_o + s->hist_len - 1) % s->hist_len;
-    COPY(ring_slot(s, s->qring, 0), nt->qj, n);
-    COPY(ring_slot(s, s->iqring, 0), nt->iqj, n);
+    PCOPY(ring_slot(s, s->qring, 0), nt->qj, n);
+    PCOPY(ring_slot(s, s->iqring, 0), nt->iqj, n);
     s->qatt_p = ring_slot(s, s->qring, 0);
     s->iqatt_p = ring_slot(s, s->iqring, 0);
     /* the predictor's node (`_pred_note`: appended past every node, so its
@@ -714,7 +722,7 @@ static void accept(loop_t *s, const loop_attempt_t *a)
         }
         s->ht[s->hk] = tn;
         node = s->hx + ((s->hx_o + s->hk) % PRED_HIST_MAX) * n;
-        COPY(node, nt->xc, n);
+        PCOPY(node, nt->xc, n);
         s->hk++;
         /* (the attempt's point and the last accepted one: this node) */
         s->xatt_p = node;

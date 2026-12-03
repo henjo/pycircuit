@@ -43,7 +43,26 @@ typedef struct {
     int64_t *gpiece;        /* ng: OWN, a call's piece a group (enum below), or its
                                next event's verdict in SOURCES_NEXT */
     double *gnext;          /* ng: OWN, a call's next event a group */
+    /* THE VALUES ON THE POOL (sources.c's `values_pooled`, pcx_vpool.h's
+       plan): from PCX_VPOOL_MIN sources a SOURCES_U call's values made in
+       blocks across `nthreads` threads of pool.c's pool (`pool_fn`, a
+       pool_fn_t) into `val`, each source's verdict into `vst`, then the
+       scatter and the first bail in the sources' order on the caller; NULL
+       or fewer than two threads, every value in the scatter's loop.  Every
+       byte as one thread makes it.  [ctx]: the table sets all four */
+    double *val;            /* ns: OWN, a call's value a source */
+    int64_t *vst;           /* ns: OWN, a call's verdict a source (0, or its bail) */
+    long nthreads;
+    void *pool_fn;
+    long pooled;            /* OUT, added to: the calls whose values the pool made */
 } sources_t;
+
+/* THE VALUES ON THE POOL's job (sources.c): the sources in blocks of
+   `blk` (pcx_vpool.h's plan) */
+typedef struct {
+    sources_t *s;           /* the table's struct */
+    long len, blk;          /* the sources, a block's */
+} sources_vec_t;
 long pcx_sources(sources_t *s);
 
 /* a source's waveform (its `function`'s class), and its parameters' order

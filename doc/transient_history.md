@@ -6955,3 +6955,22 @@ ibmpg6t 211 -> 203 s, the waveforms identical; the 27 gold decks'
 results identical and their time unchanged.  With the error test
 (`## VL`) and the core (`## VC`) the three stages took ibmpg6t's
 transient from 244 to about 203 s.
+
+## VS: the multistep step's remaining vector passes on the pool (2026-12-03)
+
+### `pcx_vpool.h` (new), `loop.c` (`PCOPY`, `PFINITE`), `pred.c` (`vec_pass`), `sources.c` (`source_value`, `values_pooled`)
+
+2026-12-03 (`doc/hdl_roadmap_260824.md`, 375).  The last of the time
+loop's own long vector chores on one thread: copying the accepted point
+into its rings, checking the predicted starting point is finite, the
+predictor's two passes over the state, and every load source's value at
+the step's time -- on the largest IBM grid a million and a half numbers
+each, every step.  From 65 536 entries they now run in blocks on the
+thread pool, each number computed as before; the sources' values are
+made in parallel and then added into the right-hand side one by one in
+their order, because several sources can feed the same row and that
+sum must stay in order.  Measured on the IBM grids: the transient
+ibmpg3t 179 -> 173 s, ibmpg6t 203 -> 195 s, the waveforms identical;
+the 27 gold decks' results identical and their time unchanged.  The
+four stages (`## VL`, `## VC`, `## VN` and this) took ibmpg6t's
+transient from 244 to about 195 s.

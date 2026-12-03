@@ -469,6 +469,16 @@ typedef struct {
     /* OWN, this call's: the C passes the held C spared (newton.h's
        `c_spared`) */
     long c_spared;
+    /* THE VECTOR PASSES ON THE POOL (pcx_vpool.h): the multistep step's
+       copies of n and the seed's finiteness scan in blocks across
+       `nthreads` threads of pool.c's pool (`pool_fn`, a pool_fn_t:
+       `_tran_core.pool_address`) from PCX_VPOOL_MIN entries; NULL or fewer
+       than two threads, the caller alone.  Every byte as one thread makes
+       it.  [run]: the glue sets both, `_tran_core.set_threads` keeps the
+       count */
+    long nthreads;
+    void *pool_fn;
+    long pooled;          /* OUT, added to: the passes made on the pool */
 } loop_t;
 long pcx_loop(loop_t *s);
 

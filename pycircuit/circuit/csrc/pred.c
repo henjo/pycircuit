@@ -10,6 +10,7 @@
 #include <math.h>
 #include <fenv.h>
 #include "pcx_abi.h"
+#include "pcx_vpool.h"
 /* (its min / max / clip are written out, where the other units call
    pcx_minmax.h: the named helpers moved this unit's instruction
    schedule, and a unit that tests flags keeps the code it was proven
@@ -123,17 +124,55 @@ static long fit(pred_t *s, const long *nodes, long take)
     return 0;
 }
 
+/* THE VECTOR PASSES ON THE POOL (pred.h's job): the job's blocks [lo, hi)
+   (a pool_range_t) -- the motion `|x0 - x1|`, or the clamp: `PRED_CLAMP *
+   motion * wmul` numpy's left to right, then numpy's `clip(p, lo, hi)`,
+   min(max(p, lo), hi) as the two ternaries write it (for a p that is not
+   NaN: numpy's clip keeps a NaN p, these do not) -- each entry the serial
+   loop's expression; the flags the pool's workers raise are raised in the
+   caller's (pool.c), where the caller's test reads them */
+static void vec_range(const void *jv, long lo, long hi)
+{
+    const pred_vec_t *v = (const pred_vec_t *) jv;
+    const pred_t *s = v->s;
+    long b, i;
+    for (b = lo; b < hi; b++) {
+        long i0 = b * v->blk, i1 = i0 + v->blk < v->len ? i0 + v->blk : v->len;
+        if (v->op == PRED_VEC_MOTION) {
+            for (i = i0; i < i1; i++) s->motion[i] = fabs(v->x0[i] - v->x1[i]);
+            continue;
+        }
+        for (i = i0; i < i1; i++) {
+            double wc = (s->clamp * s->motion[i]) * v->wmul;
+            double lo2 = v->x0[i] - wc, hi2 = v->x0[i] + wc, p = s->out[i];
+            double m = (p > lo2) ? p : lo2;
+            s->out[i] = (m < hi2) ? m : hi2;
+        }
+    }
+}
+
+/* pass `op` over the predictor's n entries, on the pool or the caller */
+static void vec_pass(pred_t *s, long op, const double *x0, const double *x1, double wmul)
+{
+    pred_vec_t v;
+    long nb;
+    v.s = s, v.op = op, v.len = s->n, v.x0 = x0, v.x1 = x1, v.wmul = wmul;
+    nb = pcx_vpool_blocks(s->pool_fn, s->nthreads, s->n, &v.blk);
+    pcx_vpool_go(s->pool_fn, s->nthreads, &s->pooled, (void *) vec_range, &v, nb);
+}
+
 /* `w @ X` into `out`, clamped to the newest node `x0` widened by the
    motion and the reach.  0, or PRED_BAIL_FLAGS */
 static long clamped_product(pred_t *s, const long *nodes, long take, const double *x0)
 {
-    long n = s->n, j, i;
+    long n = s->n, j;
     double ratio, wmul, dt_last;
     /* w @ X, X the nodes taken, newest first: copied into `xt` as the
        Python's fresh (take, n) array lays them out (`hx` is oldest first,
        with duplicates), then numpy's own dgemv, the call its matmul makes */
     for (j = 0; j < take; j++)
-        memcpy(s->xt + j * n, s->hx + ((s->ho + nodes[j]) % PRED_HIST_MAX) * n, (size_t) n * sizeof(double));
+        pcx_vpool_run(s->pool_fn, s->nthreads, &s->pooled, PCX_VPOOL_COPY, s->xt + j * n,
+                      s->hx + ((s->ho + nodes[j]) % PRED_HIST_MAX) * n, n);
     ((dgemv64_t) s->dgemv)(PCX_CBLAS_ROW_MAJOR, PCX_CBLAS_TRANS, take, n, 1.0, s->xt, n, s->w, 1,
                            0.0, s->out, 1);
     /* the clamp: the newest node, widened by the motion and the reach --
@@ -145,12 +184,7 @@ static long clamped_product(pred_t *s, const long *nodes, long take, const doubl
     dt_last = fabs(s->ht[nodes[0]] - s->ht[nodes[1]]);
     ratio = (dt_last > 0.0) ? fabs(s->ttarget - s->ht[nodes[0]]) / dt_last : 1.0;
     wmul = (1.0 > ratio) ? 1.0 : ratio;
-    for (i = 0; i < n; i++) {
-        double wc = (s->clamp * s->motion[i]) * wmul;
-        double lo = x0[i] - wc, hi = x0[i] + wc, p = s->out[i];
-        double m = (p > lo) ? p : lo;
-        s->out[i] = (m < hi) ? m : hi;
-    }
+    vec_pass(s, PRED_VEC_CLAMP, x0, 0, wmul);
     if (fetestexcept(PRED_FLAGS(s))) return PRED_BAIL_FLAGS;
     return 0;
 }
@@ -176,7 +210,7 @@ static long clamped_product(pred_t *s, const long *nodes, long take, const doubl
    while it runs).  Every return leaves the flags clear (`done`). */
 long pcx_pred(pred_t *s)
 {
-    long n = s->n, k = 0, i, take, st, nodes[PRED_HIST_MAX];
+    long n = s->n, k = 0, take, st, nodes[PRED_HIST_MAX];
     const double *x0, *x1;
     if ((st = fast_nodes(s, nodes, &k)) != 0) return done(s, st);
     /* min(int(deg) + 1, len(nodes)) */
@@ -185,7 +219,7 @@ long pcx_pred(pred_t *s)
     feclearexcept(FE_ALL_EXCEPT);
     x0 = s->hx + ((s->ho + nodes[0]) % PRED_HIST_MAX) * n;
     x1 = s->hx + ((s->ho + nodes[1]) % PRED_HIST_MAX) * n;
-    for (i = 0; i < n; i++) s->motion[i] = fabs(x0[i] - x1[i]);
+    vec_pass(s, PRED_VEC_MOTION, x0, x1, 0.0);
     if (fetestexcept(PRED_FLAGS(s))) return done(s, PRED_BAIL_FLAGS);
     if ((st = fit(s, nodes, take)) != 0) return done(s, st);
     if ((st = clamped_product(s, nodes, take, x0)) != 0) return done(s, st);

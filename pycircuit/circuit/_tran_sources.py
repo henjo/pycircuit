@@ -189,7 +189,7 @@ class Table:
     were read from (`holds`)."""
 
     __slots__ = ('arrays', 'banks', 'cfn', 'entries', 'ffi', 'funcs', 'has_sin', 'kinds', 'n', 'ns',
-                 'out', 'pts', 's', 'sin_scalar', 'tk', 'uses_libm')
+                 'out', 'pts', 's', 'sin_scalar', 'tk', 'uses_libm', 'val', 'vst')
 
     def __init__(self, ffi, cfn, n, rows, kinds, a, params, npts, entries, tk, banks=()):
         poff, off = [], 0
@@ -237,6 +237,15 @@ class Table:
         s.ng = int(arr['gfirst'].size) if arr['grp'].size and arr['grp'].max() >= 0 else 0
         self.pts.append(fb('double *', self.out))
         s.out = self.pts[-1]
+        ## (THE VALUES ON THE POOL, sources.h: each source's value and verdict
+        ## made on pool.c's pool from its minimum -- the threads the core's are,
+        ## kept by `set_threads` -- the scatter in the sources' order after)
+        self.val, self.vst = np.empty(max(self.ns, 1)), np.empty(max(self.ns, 1), dtype=i64)
+        self.pts += [fb('double *', self.val), fb('int64_t *', self.vst)]
+        s.val, s.vst = self.pts[-2], self.pts[-1]
+        from pycircuit.circuit import _tran_core
+        _tran_core._threaded(s)
+        s.pool_fn = ffi.cast('void *', _tran_core.pool_address())
         self.kinds = frozenset(kinds)
         self.uses_libm = bool(self.kinds & {_CODES['SOURCES_SIN'], _CODES['SOURCES_EXP'],
                                             _CODES['SOURCES_AM'], _CODES['SOURCES_SFFM']})

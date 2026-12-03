@@ -327,6 +327,12 @@ def _bind(tr, rec, tab, n, hist_len, screen, judge):
     run = _Run()
     run.ffi, run.nrec, run.tab = ffi, rec, tab
     s = run.s = ffi.new('loop_t *')
+    ## (THE VECTOR PASSES ON THE POOL, pcx_vpool.h: the threads the core's are,
+    ## kept by `set_threads`, and pool.c's pool -- every byte as one thread
+    ## makes it)
+    from pycircuit.circuit import _tran_core
+    _tran_core._threaded(s)
+    s.pool_fn = ffi.cast('void *', _tran_core.pool_address())
     run.sets = sets = int(rec.s.sets)
     _bind_buffers(run, n, hist_len, rec.core.npat if sets else 0)
     _bind_steps(run, tr, rec, tab, n)

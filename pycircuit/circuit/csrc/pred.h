@@ -51,7 +51,28 @@ typedef struct {
     long status;            /* OUT: pcx_pred's result, enum pred_status */
     long ho;                /* IN: the nodes' rotation in `hx` -- node j at
                                row (ho + j) % PRED_HIST_MAX; 0 in order */
+    /* THE VECTOR PASSES ON THE POOL (pcx_vpool.h): the motion, the clamp and
+       the fit's rows in blocks across `nthreads` threads of pool.c's pool
+       (`pool_fn`, a pool_fn_t) from PCX_VPOOL_MIN entries; NULL or fewer
+       than two threads, the caller alone.  Every byte as one thread makes
+       it.  [ctx]: the glue sets both, `_tran_core.set_threads` keeps the
+       count */
+    long nthreads;
+    void *pool_fn;
+    long pooled;            /* OUT, added to: the passes made on the pool */
 } pred_t;
+
+/* THE VECTOR PASSES ON THE POOL's job (pred.c): the motion |x0 - x1| or
+   the clamp of `out` to x0 widened by `clamp * motion * wmul`, in blocks of
+   `blk` entries (pcx_vpool.h's plan) */
+enum pred_vec_op { PRED_VEC_MOTION = 0, PRED_VEC_CLAMP = 1 };
+typedef struct {
+    pred_t *s;              /* the predictor */
+    long op;                /* the pass, enum pred_vec_op */
+    long len, blk;          /* the entries, a block's */
+    const double *x0, *x1;  /* the newest node and the one before */
+    double wmul;            /* CLAMP: `max(ratio, 1.0)` */
+} pred_vec_t;
 long pcx_pred(pred_t *s);
 
 /* the capacities the struct, pred.c, the C loop and both glues share: the

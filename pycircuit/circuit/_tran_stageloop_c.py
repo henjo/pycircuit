@@ -507,6 +507,12 @@ def bind_common(e, run, sets=0):
     ffi, _cfn = _LC.driver()
     run.ffi, run.nrec, run.tab = ffi, rec, e.tab
     s = run.s = ffi.new('loop_t *')
+    ## (THE VECTOR PASSES ON THE POOL, pcx_vpool.h: the threads the core's are,
+    ## kept by `set_threads`, and pool.c's pool -- every byte as one thread
+    ## makes it)
+    from pycircuit.circuit import _tran_core
+    _tran_core._threaded(s)
+    s.pool_fn = ffi.cast('void *', _tran_core.pool_address())
     _LC._bind_buffers(run, n, hist_len, 0)
     pffi, pcfn, pdgesv, pdgemv = _tran_pred_c.driver()
     ps, pbuf, pkeep = _tran_pred_c.new_state(pffi, pdgesv, pdgemv, n)

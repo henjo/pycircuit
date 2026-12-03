@@ -18790,3 +18790,54 @@ The census pairs (3t B V V B, 6t V B B V): **the transient 3t 185.4-185.7 -> 179
 shares (not examined); the import and the DC unchanged; every run's digests, steps, factorizations, kept hits and
 fallbacks the census's; the peaks against the lower base run -0.08 .. +0.86 % (the import's: B's own two 0.86 %
 apart); the Newton's passes on the pool 11 100 a 3t run; user instructions -0.2 %.
+
+## 2026-12-03 — 375. VS: the multistep step's remaining vector passes on the pool -- the loop's copies and seed scan, the predictor's passes, the sources' values, every byte the same
+
+**Why**  Plan 261 L53 profiled ibmpg6t again after VL, VC and VN (65eb5ce2; the transient 200 s under perf): the
+main thread's passes that were still its alone -- the sources (`pcx_sources` 7.5 s: the PULSE values, the scatter,
+the next-event minimum), the predictor (`pcx_pred` 3.6 s: the motion and the clamp; its fit's rows copied, ~4.4 s at
+10 ns), the loop's accept path (its copies of n, ~7.3 s) and the seed's scan (`take` 1.0 s); the copies' callers by a
+DWARF call graph (a frameless libc leaf's caller is mis-unwound under frame pointers).  VP's fourth stage; Andreas:
+"Continue as you suggest".  The lines (tc/plan_l53_vs.md) written before the prototype: the transient saved >= 3.5 s
+(6t) and >= 2 s (3t) in both of a same-session pair, every byte the census's, the memory lines, the gold decks' time
+and bits.
+
+**What.**  csrc/pcx_vpool.h (new): a copy and a finiteness scan of n doubles in blocks -- each block a memcpy or a
+scan of its own entries, a scan's verdict the AND of its blocks' -- and the block plan and runner the units share;
+from `PCX_VPOOL_MIN` (65 536) entries, `nthreads` >= 2 and a pool on pool.c's pool, else one block on the caller.
+loop.c: the multistep step's copies of n (the attempt's, the running maximum, the point, the rings, the predictor's
+node: `PCOPY`) and the seed's scan (`PFINITE`).  pred.c: the motion |x0 - x1| and the clamp in blocks (its job in
+pred.h), the fit's rows through the copy.  sources.c: each source's value and verdict by one function
+(`source_value`, the loop's own expression); from the minimum the values made on the pool into `val`, the verdicts
+into `vst`, then the scatter -- a floating-point sum where sources share a row -- and the first bail in the sources'
+order on the caller.  loop_t, pred_t and sources_t gain `nthreads`, `pool_fn` and `pooled` at their end (sources_t
+`val` and `vst`, the table's arrays); the glue sets them (`_tran_core._threaded`, `pool_address`).  Not here: the
+held values' copies (pcx_held.h), the own solve's copies, the predictor's dgemv, the sources' next-event minimum.
+
+**Tests.**  test_step_pool (new, 9): an RC mesh of 262 x 262 nodes with a pulsed current source at every node (three
+PULSE groups, as the IBM grids' loads), the transient one thread against four (the waveforms, the time points, the
+counts the same; the loop's, the predictor's and the sources' passes on the pool with four, none with one); u(t) at
+four times one thread against four; a source whose value is not finite -- a block's last source, its first, the last
+block's -- with another after it, the same first bail; a NaN planted at an unknown inside a block that is not the last
+in the loop's own prediction history and last point before its first entry: the attempt handed back at the seed's
+scan, the Newton never evaluating there (no `x` bail of its own; a scan that missed the NaN would hand back the same
+way one step later, so the run alone cannot tell them apart).  Bitten, each alone (the small circuits' C against the
+Python first, the mesh last, a test past 120 s failing): the copy one short, the block bound off by one, the minimum
+inverted, the pool not counted, a scan by its last block, the loop's copy one short, the motion from one node, the
+clamp without its floor, the fit's rows from the newest node, a value's verdict dropped, the scatter from the
+neighbour's value, the values' block one short -- 12 of 12 caught, none by the timeout.  The seven pinned pairs whose
+C expands the changed units (the stepping loop, the predictor, the sources, the stage walk, the multistep walk, the
+stage loop, the transform loop) re-recorded after their twins' suites (523 passed).  The suite 7 118 passed, 10
+skipped, 3 xfailed (VN's 7 109 and the 9 new).
+
+**Measured** (plan L53, 2026-12-03 10:43-11:31; p261/l53; pinned 0-15, 13 GB scope, quiet-gated, perf stat; no
+suspend, no OOM, no error; B = 65eb5ce2, V = the build).
+
+The 27 gold decks, a warm round and three interleaved: every digest, step, rejection and Newton count the same;
+summed V / B (median of the rounds) the deck default 0.9991, Radau 1.0040 (line 1.01); no deck of >= 0.2 s above 1.05
+(the largest the Radau mux8 1.012).
+
+The census pairs (3t B V V B, 6t V B B V): **the transient 3t 178.2 / 179.5 -> 174.1 / 171.6 s (saved 4.1 / 7.9 s,
+line 2), 6t 203.4 / 202.5 -> 198.1 / 191.9 s (saved 5.3 / 10.6 s, line 3.5)**; every run's digests, steps,
+factorizations, kept hits and fallbacks the census's; the peaks against the lower base run -1.0 .. +0.29 %; the
+loop's passes on the pool 7 774 a 3t run.
