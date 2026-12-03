@@ -6,6 +6,7 @@ from pycircuit.utilities.param import Parameter, ParameterDict#, EvalError
 from pycircuit.utilities.misc import indent, inplace_add_selected, \
     inplace_add_selected_2d, create_index_vectors
 from copy import copy
+import operator
 import contextlib
 import sys
 import weakref
@@ -110,6 +111,21 @@ def _held_node(have, nd):
     if held is not None and held.name == s and not held.isglobal:
         return held
     return Node(s)
+
+
+def _name_index(nodes):
+    """Each name's first place in `nodes` where every item is exactly a
+    `Node` with a `str` name -- what a Node-keyed index of them finds, a
+    `Node`'s `__eq__` and `__hash__` being its name's -- else None."""
+    if not set(map(type, nodes)) <= {Node}:
+        return None
+    names = list(map(_NODE_NAME, nodes))
+    if not set(map(type, names)) <= {str}:
+        return None
+    return dict(zip(reversed(names), range(len(names) - 1, -1, -1)))
+
+
+_NODE_NAME = operator.attrgetter('name')
 
 
 def _held_nodes(have, nds):
@@ -1738,10 +1754,33 @@ class SubCircuit(Circuit):
         ## objects in `self.nodes` ever compare equal, the naive comprehension
         ## would silently renumber matrix rows -- which is exactly what gate
         ## 2+.5-1 exists to catch.
-        node_index = {}
-        for _i, _node in enumerate(self.nodes):
-            if _node not in node_index:
-                node_index[_node] = _i
+        ## BY NAME where every node is exactly a `Node` with a `str` name (its
+        ## `__eq__` and `__hash__` are the name's: the same first places, no
+        ## Python `__hash__` call a node -- ibmpg6t's 1.5 M nodes and 3.2 M
+        ## bank ends), the map kept as `_node_index_of`'s; else by the nodes.
+        nodes = self.nodes
+        name_index = _name_index(nodes)
+        node_index = None
+        if name_index is not None:
+            self._node_index = (nodes, len(nodes), name_index)
+        else:
+            node_index = {}
+            for _i, _node in enumerate(nodes):
+                if _node not in node_index:
+                    node_index[_node] = _i
+
+        def place(node):
+            nonlocal node_index
+            if name_index is not None and type(node) is Node:
+                i = name_index.get(node.name)
+                if i is not None:
+                    return i
+            if node_index is None:
+                node_index = {}
+                for _i, _node in enumerate(nodes):
+                    if _node not in node_index:
+                        node_index[_node] = _i
+            return node_index[node]
 
         self._elementnodemap = {}
         self._rep_nodemap_list = {}
@@ -1767,8 +1806,7 @@ class SubCircuit(Circuit):
                 branch_indices.append(branch_offset + len(self.nodes))
                 branch_offset += 1
 
-            nodemap = \
-                [node_index[node] for node in element_nodes] + branch_indices
+            nodemap = [place(node) for node in element_nodes] + branch_indices
 
             import numpy as np
             nodemap = np.array(nodemap, dtype=int)
@@ -1791,7 +1829,7 @@ class SubCircuit(Circuit):
                 self._nodemap = None
         ## (THE BULK ELEMENTS' ends as rows, with the map: `_bulk.resolve`)
         if self.__dict__.get('_banks'):
-            _bulk.resolve(self, node_index)
+            _bulk.resolve(self, place, name_index)
 
     def update_iparv(self, parent_ipar=None, globalparams=None, 
                      ignore_errors = False):

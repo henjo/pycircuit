@@ -37,6 +37,8 @@ evaluated on the arrays as `func.Pulse` makes it for one source, operation
 for operation -- the same bits (numpy's `remainder` and `floor_divide` are
 Python's float `%` and `//`).
 """
+import operator
+
 import numpy as np
 
 #: per kind, the matrix and the vector method a bank stamps (a current
@@ -210,16 +212,29 @@ def banks(cir):
     return cir.__dict__.get('_banks') or ()
 
 
-def resolve(cir, node_index):
-    """Each bank's ends as rows of `cir`'s solution vector, by
-    `node_index` (`update_node_map`'s: node -> first place) -- kept on the
-    circuit as `_bank_index` {name: (ia, ib)} with the node map."""
+def resolve(cir, place, name_index=None):
+    """Each bank's ends as rows of `cir`'s solution vector, by `place`
+    (`update_node_map`'s: node -> its first place) -- by `name_index` (name
+    -> first place: every node of the circuit and of the bank exactly a
+    `Node`) without a call a node -- kept on the circuit as `_bank_index`
+    {name: (ia, ib)} with the node map."""
+    from pycircuit.circuit.circuit import Node
     out = {}
     for bk in banks(cir):
-        idx = np.fromiter((node_index[nd] for nd in bk.nodes), dtype=np.intp,
-                          count=len(bk.nodes))
+        idx = None
+        if name_index is not None and set(map(type, bk.nodes)) <= {Node}:
+            try:
+                idx = np.fromiter(map(name_index.__getitem__, map(_NAME, bk.nodes)), dtype=np.intp,
+                                  count=len(bk.nodes))
+            except KeyError:
+                idx = None          # (a node the circuit lacks: `place` says so)
+        if idx is None:
+            idx = np.fromiter((place(nd) for nd in bk.nodes), dtype=np.intp, count=len(bk.nodes))
         out[bk.name] = (idx[bk.a], idx[bk.b])
     cir._bank_index = out
+
+
+_NAME = operator.attrgetter('name')
 
 
 def of(cir, m):

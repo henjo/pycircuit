@@ -137,3 +137,55 @@ def test_a_large_circuit_can_be_built_at_all():
     elapsed = time.perf_counter() - t0
     assert len(cir.elements) == 1600
     assert elapsed < 15.0, 'building 1600 elements took %.1f s' % elapsed
+
+
+def _map_state(cir):
+    """The node map's every product, as lists: the elements' maps, the
+    banks' ends, the first place of every node `_node_index_of` finds."""
+    cir.__dict__.pop('_node_index', None)
+    cir._nodemap_dirty = True
+    cir.update_node_map()
+    banks = {k: (a.tolist(), b.tolist()) for k, (a, b) in cir.__dict__.get('_bank_index', {}).items()}
+    elems = sorted((k, v.tolist()) for k, v in cir._elementnodemap.items())
+    return elems, banks, [cir._node_index_of(n) for n in cir.nodes]
+
+
+def test_the_node_map_by_name_is_the_node_keyed_one(monkeypatch):
+    """`update_node_map` by name (`_name_index`: every node exactly a `Node`
+    with a `str` name) against the `Node`-keyed map it replaced: the same
+    elements' maps, banks' ends and first places -- with equal `Node`s that
+    are other objects, a global node, the ground, a bank, a name twice in the
+    list; a `Node` subclass among the nodes takes the `Node`-keyed map."""
+    from pycircuit.circuit import circuit as circuit_mod
+    from pycircuit.circuit.circuit import Node, SubCircuit, gnd
+    from pycircuit.circuit.elements import IS, R
+
+    class Pin(Node):
+        pass
+
+    def build(odd):
+        cir = SubCircuit()
+        cir['r0'] = R('a', 'b', r=1.0)
+        cir['r1'] = R(Node('b'), Node('c'), r=2.0)
+        cir['r2'] = R('vdd!', gnd, r=3.0)
+        cir['i0'] = IS(Node('a'), gnd, i=1e-3)
+        cir.add_bank('bank:R', 'R', ['c', 'd', Node('a'), 'vdd!', gnd], [0, 1, 2], [1, 3, 4], [1.0, 2.0, 3.0])
+        if odd == 'pin':
+            cir['r3'] = R(Pin('p'), 'a', r=4.0)
+        if odd == 'twice':
+            cir.nodes.append(Node('b'))
+        return cir
+
+    for odd in (None, 'pin', 'twice'):
+        fast = _map_state(build(odd))
+        cir = build(odd)
+        if odd != 'pin':
+            assert circuit_mod._name_index(cir.nodes) is not None
+            cir.update_node_map()
+            assert cir.__dict__.get('_node_index', (None,))[0] is cir.nodes    # (the map kept)
+        else:
+            assert circuit_mod._name_index(cir.nodes) is None
+        with monkeypatch.context() as mp:
+            mp.setattr(circuit_mod, '_name_index', lambda nodes: None)
+            slow = _map_state(build(odd))
+        assert fast == slow, odd

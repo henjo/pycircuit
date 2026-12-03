@@ -1267,6 +1267,7 @@ class StructuralKLU(KLUSolver):
             ## (KLU's order tried where the pattern's always-zero places could
             ## mislead it, another kept where they do: `_klu_order`)
             got = self._order_tried(sym)
+            self.__dict__.pop('_nd_ahead', None)    # (a dissection begun and not asked for)
             if got is not None:
                 self._lib.klu_free_symbolic(ctypes.byref(ctypes.c_void_p(sym)),
                                             ctypes.byref(self._common))

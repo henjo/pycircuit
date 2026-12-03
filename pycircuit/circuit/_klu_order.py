@@ -60,8 +60,10 @@ misled (an estimate of 0.76 M, a fill of 4.03 M), still factored.
 `_paths` prefix `klu_order:`: `trial`, `reordered`, `kept_own` (the matched
 order filled no less), `unread` (the offsets not had), `no_matching`,
 `failed` (the trial's factor); `dissection` (tried), `dissected` (kept),
-`own_skipped` (kept without KLU's order factored), `no_cholmod`."""
+`own_skipped` (kept without KLU's order factored), `no_cholmod`; `ahead` (the
+dissection's ordering begun on a second thread: `start`)."""
 import ctypes
+import threading
 
 import numpy as np
 
@@ -174,20 +176,68 @@ def _nd_fn():
     return _ND[0]
 
 
-def dissected(sk):
-    """The pattern's symbolic on a nested dissection of A + A' (`pcx_ndorder`)
-    given to KLU as P = Q -- or None (CHOLMOD not had, an analysis failed)."""
+def _ordering(m, Ap, Ai):
+    """`(got, ok, perm)`: `pcx_ndorder`'s nested dissection of the m x m
+    pattern (Ap, Ai) -- `got` None where the unit is not had."""
     got = _nd_fn()
-    m = sk.m
     perm = np.empty(m, dtype=np.int32)
+    ok = 0
     if got is not None:
         ffi, fn = got
         cp, cmem = np.empty(m, dtype=np.int32), np.empty(m, dtype=np.int32)
         fb = ffi.from_buffer
-        Ap = np.ascontiguousarray(sk.Ap, dtype=np.int32)
-        Ai = np.ascontiguousarray(sk.Ai, dtype=np.int32)
+        Ap = np.ascontiguousarray(Ap, dtype=np.int32)
+        Ai = np.ascontiguousarray(Ai, dtype=np.int32)
         ok = fn(m, fb('int32_t *', Ap), fb('int32_t *', Ai), fb('int32_t *', perm),
                 fb('int32_t *', cp), fb('int32_t *', cmem))
+    return got, ok, perm
+
+
+def start(sk):
+    """THE DISSECTION AHEAD: where `sk`'s first analysis will run the order
+    trial's dissection (KLU's own path, from `ND_FROM` unknowns, the places
+    an element stamps known, KLU's offsets readable), its ordering
+    (`_ordering`: its own CHOLMOD common, the GIL released) begun on a
+    second thread on `sk`'s pattern, for `dissected` to take -- the same
+    ordering whenever it is made.  True where begun."""
+    if (sk.m < ND_FROM or getattr(sk, '_ck_kind', None) is not None or sk._stamped is None
+            or getattr(sk, '_symbolic', None) is not None or _offsets() is None or _nd_fn() is None):
+        return False
+    box = []
+
+    def run():
+        try:
+            box.append(('ok', _ordering(sk.m, sk.Ap, sk.Ai)))
+        except BaseException as e:      # noqa: BLE001 -- raised again where it is taken
+            box.append(('raise', e))
+
+    th = threading.Thread(target=run, name='pcx-dissection', daemon=True)
+    sk._nd_ahead = (th, box)
+    th.start()
+    _PC['klu_order:ahead'] += 1
+    return True
+
+
+def _taken(sk):
+    """The ordering `start` began for `sk`, waited for -- or None (none
+    begun); dropped from `sk` once taken."""
+    ahead = sk.__dict__.pop('_nd_ahead', None)
+    if ahead is None:
+        return None
+    th, box = ahead
+    th.join()
+    kind, got = box[0]
+    if kind == 'raise':
+        raise got
+    return got
+
+
+def dissected(sk):
+    """The pattern's symbolic on a nested dissection of A + A' (`pcx_ndorder`)
+    given to KLU as P = Q -- or None (CHOLMOD not had, an analysis failed).
+    The ordering `start` began, where it did."""
+    m = sk.m
+    got, ok, perm = _taken(sk) or _ordering(m, sk.Ap, sk.Ai)
     if got is None or not ok or not np.array_equal(np.sort(perm), np.arange(m, dtype=np.int32)):
         _PC['klu_order:no_cholmod'] += 1
         return None

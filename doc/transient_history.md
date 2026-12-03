@@ -7014,3 +7014,23 @@ imported circuit is the same byte for byte on all 356 netlist variants.
 The import: ibmpg6t 10.5 -> 5.9 s, ibmpg3t 4.0 -> 2.1 s (with `## BR`:
 19.7 -> 5.9 s and 7.3 -> 2.1 s), its peak memory 13-15 % lower; the
 simulations identical.
+
+## DS: the DC's set-up (2026-12-03)
+
+### `update_node_map` and `_bulk.resolve` by name (`_name_index`), `_dc_newton_c._ahead`, `_klu_order.start` / `_ordering` / `_taken`
+
+2026-12-03 (`doc/hdl_roadmap_260824.md`, 378).  L49's "ibmpg3t analyses
+again where ibmpg6t reuses the DC's" turned out to be no reuse at all:
+the DC and the transient factor two different matrices with two
+different solvers, and ibmpg6t's transient analysis is cheap only
+because CHOLMOD's default keeps AMD there.  The DC itself spent its
+first seconds building the node map in Python, a hashed `Node` at a
+time, and then waited on a nested-dissection ordering of its matrix.
+The node map is now built and read by name where every node is a plain
+`Node` (the same places), and the DC chooses its solver before building
+its assembly core, so the dissection's ordering runs on a second thread
+while the core is built and KLU's own analysis is made -- the same
+ordering, taken when the analysis asks for it.  Every result is the
+same: the 27 gold decks, the 356 imported circuits and the IBM
+simulations to the bit.  The DC: ibmpg6t 25.9 -> 20.6 s, ibmpg3t 35.3
+-> 31.9 s.

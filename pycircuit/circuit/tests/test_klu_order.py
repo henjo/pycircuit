@@ -291,3 +291,149 @@ def test_a_run_on_the_dissection_is_the_same_with_the_c(monkeypatch):
     got, counts = run(True)
     assert got == py
     assert counts.get('klu_order:dissected', 0) >= 1 and counts.get('newton_c:served', 0) > 0, counts
+
+
+def _plain(sk, m):
+    """A solver on `sk`'s pattern with `sk`'s stamped places and none begun."""
+    return StructuralKLU(m, sk.Ai, np.repeat(np.arange(m), np.diff(sk.Ap)), fallback=None,
+                         stamped=sk._stamped)
+
+
+def test_the_dissection_begun_ahead_is_the_one_made_in_place(monkeypatch):
+    """`_klu_order.start`: the dissection's ordering begun on a second
+    thread is taken by the first analysis -- the same symbolic as a solver
+    making it in place, the same trial's verdict -- and begun only where
+    that analysis will ask for it (from `ND_FROM` unknowns, the stamped
+    places known, the solver not analysed)."""
+    if _klu_order._nd_fn() is None:
+        pytest.skip('no CHOLMOD header: no dissection tried')
+    off = _offsets()
+    monkeypatch.setattr(_klu_order, 'ND_FROM', 1000)
+    cir = _mesh(70)
+    iref = cir.get_node_index(circuit.gnd)
+    m, rows, cols = jacobian_structure(cir, iref)
+    stamped = lambda r, c: stamped_places(cir, iref, r, c)      # noqa: E731
+    ahead = StructuralKLU(m, rows, cols, fallback=None, stamped=stamped)
+    before = _paths.snapshot()
+    assert _klu_order.start(ahead) and '_nd_ahead' in ahead.__dict__
+    sym = ahead._analysed()
+    counts = _paths.since(before)
+    assert counts.get('klu_order:ahead') == 1 and counts.get('klu_order:dissected') == 1, counts
+    assert '_nd_ahead' not in ahead.__dict__
+    here = _plain(ahead, m)
+    before = _paths.snapshot()
+    psym = here._analysed()
+    assert 'klu_order:ahead' not in _paths.since(before)
+    for key in ('s_P', 's_Q'):
+        assert np.array_equal(_klu_order._perm(sym, off, key, m), _klu_order._perm(psym, off, key, m))
+    ## (not begun: below `ND_FROM`, no stamped places, analysed already)
+    assert not _klu_order.start(ahead)
+    assert not _klu_order.start(StructuralKLU(m, rows, cols, fallback=None))
+    monkeypatch.setattr(_klu_order, 'ND_FROM', m + 1)
+    assert not _klu_order.start(_plain(ahead, m))
+
+
+def test_a_dissection_raised_ahead_is_raised_where_taken(monkeypatch):
+    """An error in the second thread's ordering is raised by `dissected`,
+    where the ordering is taken, as one made in place would raise it."""
+    if _klu_order._nd_fn() is None:
+        pytest.skip('no CHOLMOD header: no dissection tried')
+    monkeypatch.setattr(_klu_order, 'ND_FROM', 1000)
+    cir = _mesh(70)
+    iref = cir.get_node_index(circuit.gnd)
+    m, rows, cols = jacobian_structure(cir, iref)
+    sk = StructuralKLU(m, rows, cols, fallback=None, stamped=lambda r, c: stamped_places(cir, iref, r, c))
+
+    def broken(*a):
+        raise RuntimeError('the ordering broke')
+    monkeypatch.setattr(_klu_order, '_ordering', broken)
+    assert _klu_order.start(sk)
+    with pytest.raises(RuntimeError, match='the ordering broke'):
+        _klu_order.dissected(sk)
+    assert '_nd_ahead' not in sk.__dict__
+
+
+def test_a_dissection_begun_and_not_asked_for_is_dropped(monkeypatch):
+    """A solver whose first analysis asks for no trial (its stamped places
+    not had at the analysis) drops the ordering begun for it."""
+    if _klu_order._nd_fn() is None:
+        pytest.skip('no CHOLMOD header: no dissection tried')
+    monkeypatch.setattr(_klu_order, 'ND_FROM', 1000)
+    cir = _mesh(70)
+    iref = cir.get_node_index(circuit.gnd)
+    m, rows, cols = jacobian_structure(cir, iref)
+    answer = [lambda r, c: stamped_places(cir, iref, r, c)]
+    sk = StructuralKLU(m, rows, cols, fallback=None, stamped=lambda r, c: answer[0](r, c))
+    assert _klu_order.start(sk)
+    answer[0] = lambda r, c: None
+    before = _paths.snapshot()
+    sk._analysed()
+    assert '_nd_ahead' not in sk.__dict__
+    assert not any(k.startswith('klu_order:') for k in _paths.since(before))
+
+
+@pytest.mark.parametrize('packed', [False, True])
+def test_the_dc_with_its_solver_chosen_ahead_is_the_same(packed, monkeypatch):
+    """`_dc_newton_c._ahead`: the DC's structural choice made before its
+    core is built and the dissection begun beside it -- the same operating
+    point to the bit, the same analyses, steps and counts as without (the
+    choice's analysis still `first_choice`'s, its mark gone) -- on the
+    packed layout and off it."""
+    from pycircuit.circuit import _packed
+    from pycircuit.circuit.dcanalysis import DC
+    if _klu_order._nd_fn() is None:
+        pytest.skip('no CHOLMOD header: no dissection tried')
+    monkeypatch.setattr(_klu_order, 'ND_FROM', 1000)
+    monkeypatch.setattr(_packed, 'PACKED_FROM', 1000 if packed else 10 ** 9)
+
+    def run(ahead):
+        if not ahead:
+            monkeypatch.setattr(_dc_newton_c, '_ahead', lambda ls, m, p: None)
+        cir = _mesh(70)
+        before = _paths.snapshot()
+        with warnings.catch_warnings():
+            warnings.simplefilter('ignore')
+            dc = DC(cir, toolkit=circuit.numeric)
+            x = dc.solve().x
+        ls = dc._default_linearsolver
+        ch = ls._choice
+        monkeypatch.undo()
+        monkeypatch.setattr(_klu_order, 'ND_FROM', 1000)
+        monkeypatch.setattr(_packed, 'PACKED_FROM', 1000 if packed else 10 ** 9)
+        return (np.asarray(x, float).tobytes(), type(ch).__name__, ch.analyses, ch.factors, ch.refactors,
+                getattr(ch, '_chosen_ahead', None), '_nd_ahead' in ch.__dict__), _paths.since(before)
+    got, counts = run(True)
+    want, base = run(False)
+    assert got == want
+    assert counts.pop('klu_order:ahead', 0) == 1 and 'klu_order:ahead' not in base, (counts, base)
+    assert counts == base
+    assert got[1] == 'StructuralKLU' and counts.get('dcnewton_c:served', 0) >= 1, counts
+
+
+def test_the_ordering_begun_ahead_is_waited_for(monkeypatch):
+    """`dissected` taken while the second thread still orders (its ordering
+    slowed here) waits for it: the same symbolic as one made in place."""
+    import time
+    if _klu_order._nd_fn() is None:
+        pytest.skip('no CHOLMOD header: no dissection tried')
+    off = _offsets()
+    monkeypatch.setattr(_klu_order, 'ND_FROM', 1000)
+    cir = _mesh(70)
+    iref = cir.get_node_index(circuit.gnd)
+    m, rows, cols = jacobian_structure(cir, iref)
+    sk = StructuralKLU(m, rows, cols, fallback=None, stamped=lambda r, c: stamped_places(cir, iref, r, c))
+    real = _klu_order._ordering
+
+    def slow(*a):
+        time.sleep(0.5)
+        return real(*a)
+    monkeypatch.setattr(_klu_order, '_ordering', slow)
+    assert _klu_order.start(sk)
+    monkeypatch.setattr(_klu_order, '_ordering', real)
+    nd = _klu_order.dissected(sk)
+    plain = _plain(sk, m)
+    pnd = _klu_order.dissected(plain)
+    for key in ('s_P', 's_Q'):
+        assert np.array_equal(_klu_order._perm(nd, off, key, m), _klu_order._perm(pnd, off, key, m))
+    _klu_order._free(sk, nd)
+    _klu_order._free(plain, pnd)

@@ -391,6 +391,7 @@ def _record(dc, drv, linsolver, packed=False):
         core_drv = _tran_core.driver()
         if core_drv is None:
             return 'core'
+        _ahead(linsolver, n - 1, packed)
         try:
             core = _tran_core._Core(cir, plan, core_drv[0], core_drv[2], packed=packed)
         except _tran_core.Unservable:
@@ -412,7 +413,11 @@ def _solver(rec, ls):
         if type(ch) is not StructuralKLU:
             return 'linsolver'
     elif type(ls) is AutoSolver:
-        ch = ls._choice or first_choice(ls, rec.n - 1)
+        ch = ls._choice
+        if ch and getattr(ch, '_chosen_ahead', False):
+            del ch._chosen_ahead    # (`_ahead` chose it: its analysis `first_choice`'s, as before)
+            ch = None
+        ch = ch or first_choice(ls, rec.n - 1)
     if ch is None:
         return 'linsolver'
     if ch is ls._dense:
@@ -436,6 +441,31 @@ def structure_chooses(ls, m):
     choose before the first matrix does (`first_choice`)."""
     return (getattr(ls, 'structure', None) is not None
             and m >= getattr(ls, 'structural_min_n', m + 1))
+
+
+def _ahead(ls, m, packed):
+    """THE DISSECTION BESIDE THE CORE'S BUILD: the structural choice
+    `_solver` will make on the AutoSolver `ls` made first -- the same calls
+    (`choose_packed`; `choose_on_structure` where `structure_chooses`), its
+    analysis left to `_solver` (`_chosen_ahead`: `first_choice` asked as
+    before) -- and where its first analysis will run the order trial's
+    dissection, that ordering begun on a second thread
+    (`_klu_order.start`), the core built meanwhile.  From `ND_FROM`
+    unknowns; else nothing."""
+    from pycircuit.circuit import _klu_order
+    from pycircuit.circuit.linearsolver import AutoSolver, StructuralKLU
+    if type(ls) is not AutoSolver or ls._choice is not None or m < _klu_order.ND_FROM:
+        return
+    if packed:
+        ch = ls.choose_packed(m)
+    elif structure_chooses(ls, m):
+        ch = ls.choose_on_structure(m)
+        if ch is not None:
+            ch._chosen_ahead = True
+    else:
+        return
+    if type(ch) is StructuralKLU:
+        _klu_order.start(ch)
 
 
 def first_choice(ls, m):

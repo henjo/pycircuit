@@ -18966,3 +18966,53 @@ import's peak 3t 552 -> 470 MB (-14.9 %), 6t 1016 -> 887 / 886 MB (-12.7 / -12.8
 longer held -- the DC's within +0.19 %, the run's within +0.13 %; the transient and the DC unchanged within the runs'
 spread.  On one pinned core before the census: 6t 10.7 -> 6.0 s (the C 2.98 -> 1.46 s, the build 6.15 -> 3.21 s).
 With BR: ibmpg6t's import 19.7 -> 5.9 s, ibmpg3t's 7.3 -> 2.1 s.
+
+## 2026-12-03 — 378. DS: the DC's set-up -- the node map by name, and the order trial's dissection begun on a second thread beside the DC core's build; every byte the same
+
+**Why**  After IR Andreas asked for L49's "3t's second analysis" (~5.8 s).  Plan 261 L58 timed every symbolic analysis
+of a run first: there is no missed reuse -- the DC factors the full MNA matrix with KLU, the transient K' (the SPD
+reduction) with CHOLMOD, two solvers each analysed once; ibmpg3t's transient analysis (6.7 s) is CHOLMOD's default
+running METIS after AMD fills heavily, ibmpg6t's (0.9 s) AMD kept.  L49's "6t reuses the DC's" was a guess, and wrong.
+The DC itself (unprofiled): 3t 35.6 s = its set-up 3.6 + KLU's own analysis ~0.9 + the order trial's nested
+dissection 6.8 + its trial factor 7.3 + the Newton ~17; 6t 25.9 s = 6.3 + ~1.0 + 8.9 + 3.6 + ~6.  Andreas: "DC set-up
++ overlap (Recommended)".  The lines (tc/plan_l58_an.md) before the prototype: the gold decks' bits and time (the
+node map is every circuit's), the 356 imported circuits, the DC saved >= 2 s (6t) and >= 1.5 s (3t) in both pairs,
+every byte of the census's runs, the memory lines.
+
+**What.**  THE NODE MAP BY NAME (`update_node_map`): where every node is exactly a `Node` with a `str` name
+(`_name_index` -- a `Node`'s `__eq__` and `__hash__` are its name's), each name's first place by one `dict(zip(...))`
+over the reversed list -- no Python `__hash__` call a node (ibmpg6t: 6.3 M) -- the elements' nodes looked up in it
+(`place`: a `Node` by name, any other node in the `Node`-keyed map, made only then), the banks' ends by `map`
+(`_bulk.resolve`), the map kept as `_node_index_of`'s (the reference node found in it, not a second map built).  THE
+DISSECTION AHEAD: `_dc_newton_c._ahead` makes the DC's structural choice before the DC core is built -- the same calls
+`_solver` makes (`choose_packed`; `choose_on_structure` where `structure_chooses`), from `ND_FROM` unknowns, the
+choice marked so that `_solver` still asks `first_choice` for its analysis -- and where that analysis will run the
+order trial's dissection, `_klu_order.start` begins the ordering (`_ordering`: `pcx_ndorder`, its own CHOLMOD common,
+the GIL released) on a second thread on the solver's pattern; `dissected` takes it (`_taken`: waited for, an error
+raised there), an ordering not asked for is dropped by `_analysed`.  The dissection then runs beside the core's build
+and KLU's own analysis.  `_paths`: `klu_order:ahead`.
+
+**Tests.**  test_klu_order (+6): the ordering begun ahead the one made in place (the same symbolic, the same
+verdict), not begun below `ND_FROM`, without stamped places or once analysed; an error ahead raised where taken; an
+ordering not asked for dropped; one slowed and taken at once waited for; the DC with its solver chosen ahead the same
+operating point, analyses, factors and counts as without, on the packed layout and off it (the mark gone).
+test_node_map (+1): the map by name against the `Node`-keyed one -- elements' maps, banks' ends, first places --
+with equal `Node`s that are other objects, a global node, the ground, a bank, a name twice in the list, and a `Node`
+subclass taking the `Node`-keyed map.  Bitten, each alone: 11 of 11 caught (a name's last place, a subclass by name,
+the banks' ends reversed, begun below its size, taken without waiting -- caught once a slowed ordering was taken at
+once --, an error returned, the ordering ahead ignored, an unasked ordering kept, the choice not marked, the mark
+left, no dissection begun).  The pinned pair the DC base solve and its C re-recorded (`_record`, `_solver`; its
+analysis `first_choice`'s as before).  The suite 7 193 passed, 10 skipped, 3 xfailed (IR's 7 186 and the 7 new).
+
+**Measured** (plan L58, 2026-12-03; p261/l58; B = 81f376d3, V = the build).
+
+The 27 gold decks, a warm round and three interleaved: every digest, step, rejection and Newton count the same;
+summed V / B (median of the rounds) the deck default 0.9981, Radau 0.9993 (line 1.01); no deck of >= 0.2 s above
+1.05 (the largest the default rich3 1.008); peaks within +0.7 %.  The 356 imported circuits' digests the main tree's.
+
+The census pairs (pinned 0-15, 13 GB scope, quiet-gated, perf stat; no suspend, no OOM, no error; 3t B V V B, 6t V
+B B V): **the DC 3t 35.4 / 35.2 -> 31.8 / 31.9 s (saved 3.6 / 3.3 s, line 1.5), 6t 25.9 / 25.9 -> 20.6 / 20.6 s
+(saved 5.3 / 5.3 s, line 2)**; every run's digests, steps, factorizations, kept hits and fallbacks the census's; the
+DC's peak +1.24 / +0.45 % (3t; line 4.2), the run's and the import's within +0.21 %; the import and the transient
+unchanged within the runs' spread.  On the unprofiled timeline before the census: the solver made at 1.0 s (3t) and
+1.8 s (6t) instead of 3.6 and 6.3 s, the dissection waited for 3.6 / 4.1 s of its 6.8 / 8.9.

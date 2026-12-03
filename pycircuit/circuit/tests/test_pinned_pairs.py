@@ -1277,7 +1277,7 @@ RECORD = {
     'the insert and its small copy': ('8b4df58556f0', '4827f496e6dd'),
     'the Newton solve and its C': ('af86cba036de', '4a64beca0c28'),
     'the error test and its C': ('c0cae58efcea', '371d5eead954'),
-    'the DC base solve and its C': ('593876e975ff', '87059faade62'),
+    'the DC base solve and its C': ('593876e975ff', 'c7611bc2fa00'),
     'the PCNR DC solve and its C': ('1620fe1991b0', 'e33d0998d86d'),
     'the stage predictor and its multistep fast path': ('c010f907bf3e', '2820336205dd'),
     'the stepping loop and its unread Jacobian': ('a3f5170d1259', 'b36c7fbfc6e8'),
