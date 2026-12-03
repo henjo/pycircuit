@@ -882,6 +882,11 @@ class _Core:
         cs.small_gemv = sum(1 << k for k in sorted(ks) if _small_gemv_ok(k))
         self.handles.append(ffi.from_buffer('void **', self.z_fn))
         cs.z_fn = self.handles[-1]
+        ## (THE VECTOR PASSES ON THE POOL: the calls the pool made, per pass --
+        ## products, companion, entries)
+        self.vec_n = np.zeros(3, dtype=np.int64)
+        self.handles.append(ffi.from_buffer('int64_t *', self.vec_n))
+        cs.vec_n = self.handles[-1]
         cs.dgemv = ffi.cast('void *', dgemv)
         self.cs = cs
         self.ffi = ffi

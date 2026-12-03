@@ -258,6 +258,121 @@ static void compact_products(const uint16_t *gi, const double *gtab, const int32
     }
 }
 
+/* THE VECTOR PASSES ON THE POOL: a compact group's products, the companion
+   with the residual, and the matrix entries, each in blocks on the pool's
+   threads from CORE_VEC_MIN items (core.h's `core_vec_job_t`) -- each item
+   by the serial loop's own expression into its own outputs, no item
+   reading another's, so every byte is the one thread's, and the flags the
+   threads raise are raised in the caller's (pool.c).  Below the minimum, or
+   where the pool does not serve, the serial loops in pcx_core alone */
+
+/* the companion's `iq` on the unknowns [j0, j1) by the formula, then F
+   there where the call makes it -- pcx_core's serial loops' expressions */
+static void vec_companion(const core_vec_job_t *v, long j0, long j1)
+{
+    const double *q = v->q, *q1 = v->q1;
+    double *iq = v->iq;
+    long j;
+    if (v->formula == PCX_FORMULA_GEAR2) {
+        for (j = j0; j < j1; j++) iq[j] = (v->a0 * q[j] + v->a1 * q1[j]) + v->a2 * v->q2[j];
+    } else if (v->formula == PCX_FORMULA_EULER) {
+        for (j = j0; j < j1; j++) iq[j] = (q[j] - q1[j]) / v->h;
+    } else if (v->formula == PCX_FORMULA_TRAPEZOIDAL) {
+        for (j = j0; j < j1; j++) iq[j] = (2.0 * (q[j] - q1[j])) / v->h - v->iq1[j];
+    } else {
+        for (j = j0; j < j1; j++) iq[j] = (q[j] - q1[j]) / v->th - v->w * v->iq1[j];
+    }
+    if (v->want & PCX_PASS_I)
+        for (j = j0; j < j1; j++) v->F[j] = (v->c->bini[j] + iq[j]) + v->u[j];
+}
+
+/* the matrix entries [k0, k1) -- the packed sets' or all n x n, where an
+   entry's index is its place (EACH_ENTRY's `s`, PACKED_J's `pk`): the
+   companion's entry by the formula, then packed `J[s] = bG[s] + geq`
+   (PACKED_J), else `Geq[s] = geq` and, where the call makes G, `J[s] =
+   bG[s] + Geq[s]` */
+static void vec_entries(const core_vec_job_t *v, long k0, long k1)
+{
+    long s;
+    for (s = k0; s < k1; s++) {
+        const double cs = v->Cs[s];
+        double g;
+        if (v->formula == PCX_FORMULA_GEAR2) g = v->a0 * cs;
+        else if (v->formula == PCX_FORMULA_EULER) g = cs / v->h;
+        else if (v->formula == PCX_FORMULA_TRAPEZOIDAL) g = (2.0 * cs) / v->h;
+        else g = cs / v->th;
+        if (v->packed) {
+            v->J[s] = v->bG[s] + g;
+        } else {
+            v->Geq[s] = g;
+            if (v->want & PCX_PASS_G) v->J[s] = v->bG[s] + v->Geq[s];
+        }
+    }
+}
+
+/* the job's blocks [lo, hi) (a pool_range_t) */
+static void vec_range(const void *jv, long lo, long hi)
+{
+    const core_vec_job_t *v = (const core_vec_job_t *) jv;
+    long b;
+    for (b = lo; b < hi; b++) {
+        long i0 = b * v->blk, i1 = i0 + v->blk < v->len ? i0 + v->blk : v->len;
+        if (v->op == CORE_VEC_PRODUCTS)
+            compact_products(v->gi + i0, v->gtab, v->I + 2 * i0, v->x, v->Y + 2 * i0, i1 - i0);
+        else if (v->op == CORE_VEC_COMPANION)
+            vec_companion(v, i0, i1);
+        else
+            vec_entries(v, i0, i1);
+    }
+}
+
+/* pass `op` of `len` items on the pool: 1 where it made it, 0 where the
+   caller makes it alone (below the minimum, one thread, no pool, the pool
+   another caller's) */
+static int vec_pool(const hdl_core_t *c, core_vec_job_t *v, long op, long len)
+{
+    long blk;
+    if (len < CORE_VEC_MIN || c->nthreads < 2 || !c->pool_fn) return 0;
+    blk = (len + CORE_VEC_BLOCKS - 1) / CORE_VEC_BLOCKS;
+    if (blk < CORE_VEC_BLOCK) blk = CORE_VEC_BLOCK;
+    v->c = c;
+    v->op = op;
+    v->len = len;
+    v->blk = blk;
+    if (!((pool_fn_t) c->pool_fn)((void *) vec_range, v, (len + blk - 1) / blk, c->nthreads))
+        return 0;
+    if (c->vec_n) c->vec_n[op]++;
+    return 1;
+}
+
+/* pcx_core's companion with F and its entries on the pool where they serve
+   (`vec_pool`), the job filled from the call: bit 1 where the companion
+   was made, bit 2 the entries -- the entries in the packed sets or over
+   all n x n (the pattern's in an n x n buffer reach the minimum only at
+   several GB: the serial loop's).  Theta's two scalars only for theta:
+   another formula's theta may be 0, whose division the serial code never
+   makes */
+static int vec_passes(const hdl_core_t *c, core_vec_job_t *v, long formula, long want, int sets,
+                      int patt, int packed, const double *a, double theta, const double *const *in,
+                      double *const *out)
+{
+    int made;
+    v->formula = formula;
+    v->want = want;
+    v->packed = packed;
+    v->a0 = a[0], v->a1 = a[1], v->a2 = a[2], v->h = a[3];
+    v->th = v->w = 0.0;
+    if (formula == PCX_FORMULA_THETA) v->th = theta * a[3], v->w = (1.0 - theta) / theta;
+    v->q = in[0], v->q1 = in[1], v->q2 = in[2], v->iq1 = in[3], v->u = in[4];
+    v->Cs = in[5], v->bG = in[6];
+    v->iq = out[0], v->F = out[1], v->Geq = out[2], v->J = out[3];
+    made = vec_pool(c, v, CORE_VEC_COMPANION, c->n);
+    if ((sets || !patt) && (!packed || (want & PCX_PASS_G))
+        && vec_pool(c, v, CORE_VEC_ENTRIES, sets ? c->npat : c->n * c->n))
+        made |= 2;
+    return made;
+}
+
 /* pass m's constant groups: each element's product into the group's
    products in vals (`g_yoff`), where the slots they fill read them -- a
    compact group's by its indices (`compact_products`) */
@@ -277,7 +392,13 @@ static void groups_into(const hdl_core_t *c, long m, const double *x, double *xg
         const int32_t *I = c->Iall + c->g_ioff[g];
         double *Y = c->vals + c->g_yoff[g];
         if (c->g_cmp[g] >= 0) {
-            compact_products(c->Gidx + c->g_cmp[g], c->Gtab + c->g_tab[g], I, x, Y, E);
+            core_vec_job_t v;
+            v.gi = c->Gidx + c->g_cmp[g];
+            v.gtab = c->Gtab + c->g_tab[g];
+            v.I = I;
+            v.x = x;
+            v.Y = Y;
+            if (!vec_pool(c, &v, CORE_VEC_PRODUCTS, E)) compact_products(v.gi, v.gtab, I, x, Y, E);
             continue;
         }
         for (e = 0; e < E; e++) {
@@ -442,6 +563,8 @@ long pcx_core(const hdl_core_t *c, const double *x, double T, long want, long fo
     /* J packed on the pattern, no Geq (PCX_WANT_PACKED): only with it */
     const int packed = patt && (want & PCX_WANT_PACKED);
     const double *Cs;
+    core_vec_job_t v;              /* the vector passes' job */
+    int made;                      /* which of them the pool made */
     fused_groups(c, x, T, want, X);
     for (m = 0; m < 4; m++)
         if (!bits[m] || (want & bits[m])) one_pass(c, m, x, T, bins[m], patt, sets, X, xg);
@@ -451,35 +574,43 @@ long pcx_core(const hdl_core_t *c, const double *x, double T, long want, long fo
     /* the companion's C: the one just made, else the caller's held one
        (`_C_lookup`'s hit, the chord's held C, `residual_only`'s `_Cmat`) */
     Cs = (want & PCX_PASS_C) ? C : Cin;
+    /* THE VECTOR PASSES ON THE POOL (above): what they made, the serial
+       loops below the rest */
+    {
+        const double ac[4] = {a0, a1, a2, h};
+        const double *const in[7] = {q, q1, q2, iq1, u, Cs, bG};
+        double *const out[4] = {iq, F, Geq, J};
+        made = vec_passes(c, &v, formula, want, sets, patt, packed, ac, theta, in, out);
+    }
     /* the companions as `_lte_kernels` writes them, in Python's
        left-to-right order: the parentheses below are the ones Python's
        evaluation puts there, and another grouping rounds differently */
     if (formula == PCX_FORMULA_GEAR2) {
         /* `a0 * q + a1 * q1 + a2 * q2`, `a0 * C` */
-        for (j = 0; j < n; j++) iq[j] = (a0 * q[j] + a1 * q1[j]) + a2 * q2[j];
-        if (!packed) EACH_ENTRY(Geq[s] = a0 * Cs[s]);
-        else if (want & PCX_PASS_G) PACKED_J(a0 * Cs[s]);
+        if (!(made & 1)) for (j = 0; j < n; j++) iq[j] = (a0 * q[j] + a1 * q1[j]) + a2 * q2[j];
+        if (!(made & 2) && !packed) EACH_ENTRY(Geq[s] = a0 * Cs[s]);
+        else if (!(made & 2) && (want & PCX_PASS_G)) PACKED_J(a0 * Cs[s]);
     } else if (formula == PCX_FORMULA_EULER) {
         /* `(q - q1) / h`, `C / h` */
-        for (j = 0; j < n; j++) iq[j] = (q[j] - q1[j]) / h;
-        if (!packed) EACH_ENTRY(Geq[s] = Cs[s] / h);
-        else if (want & PCX_PASS_G) PACKED_J(Cs[s] / h);
+        if (!(made & 1)) for (j = 0; j < n; j++) iq[j] = (q[j] - q1[j]) / h;
+        if (!(made & 2) && !packed) EACH_ENTRY(Geq[s] = Cs[s] / h);
+        else if (!(made & 2) && (want & PCX_PASS_G)) PACKED_J(Cs[s] / h);
     } else if (formula == PCX_FORMULA_TRAPEZOIDAL) {
         /* `2.0 * (q - q1) / h - iq1`, `2.0 * C / h` */
-        for (j = 0; j < n; j++) iq[j] = (2.0 * (q[j] - q1[j])) / h - iq1[j];
-        if (!packed) EACH_ENTRY(Geq[s] = (2.0 * Cs[s]) / h);
-        else if (want & PCX_PASS_G) PACKED_J((2.0 * Cs[s]) / h);
+        if (!(made & 1)) for (j = 0; j < n; j++) iq[j] = (2.0 * (q[j] - q1[j])) / h - iq1[j];
+        if (!(made & 2) && !packed) EACH_ENTRY(Geq[s] = (2.0 * Cs[s]) / h);
+        else if (!(made & 2) && (want & PCX_PASS_G)) PACKED_J((2.0 * Cs[s]) / h);
     } else {  /* PCX_FORMULA_THETA */
         /* `th = theta * h`, `(q - q1) / th - ((1.0 - theta) / theta) * iq1`,
            `C / th`: the two scalars once, as Python computes them before
            the array operations */
         double th = theta * h, w = (1.0 - theta) / theta;
-        for (j = 0; j < n; j++) iq[j] = (q[j] - q1[j]) / th - w * iq1[j];
-        if (!packed) EACH_ENTRY(Geq[s] = Cs[s] / th);
-        else if (want & PCX_PASS_G) PACKED_J(Cs[s] / th);
+        if (!(made & 1)) for (j = 0; j < n; j++) iq[j] = (q[j] - q1[j]) / th - w * iq1[j];
+        if (!(made & 2) && !packed) EACH_ENTRY(Geq[s] = Cs[s] / th);
+        else if (!(made & 2) && (want & PCX_PASS_G)) PACKED_J(Cs[s] / th);
     }
     /* `f = (i + iq) + u`, `J = G + Geq` (packed: made above) */
-    if (want & PCX_PASS_I) for (j = 0; j < n; j++) F[j] = (c->bini[j] + iq[j]) + u[j];
-    if ((want & PCX_PASS_G) && !packed) EACH_ENTRY(J[s] = bG[s] + Geq[s]);
+    if ((want & PCX_PASS_I) && !(made & 1)) for (j = 0; j < n; j++) F[j] = (c->bini[j] + iq[j]) + u[j];
+    if ((want & PCX_PASS_G) && !packed && !(made & 2)) EACH_ENTRY(J[s] = bG[s] + Geq[s]);
     return 0;
 }

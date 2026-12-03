@@ -155,6 +155,10 @@ typedef struct {
     const uint16_t *Gidx;         /* (E a compact group) each stamp's g, by
                                      its place in the table */
     const double *Gtab;           /* each compact group's distinct g */
+    /* THE VECTOR PASSES ON THE POOL (core.c's `vec_pool`): OUT, added to --
+       per pass (enum core_vec_op) the calls the pool made; NULL: not
+       counted */
+    int64_t *vec_n;
 } hdl_core_t;
 /* THE EVALUATION: the passes `want` asks for (q always) at x, then the
    companion `formula` forms, f = (i + iq) + u and J = G + Geq -- bit for
@@ -228,6 +232,32 @@ typedef struct {
     long boff[CORE_PULL_RMAX + 1];   /* each run's first bin, in the pass's order */
     long xoff[CORE_PULL_RMAX + 1];   /* each run's first source index */
 } core_pull_job_t;
+
+/* THE VECTOR PASSES ON THE POOL's job (core.c's `vec_pool`): a compact
+   group's products, the companion with the residual, or the matrix
+   entries, in blocks across the pool's threads -- CORE_VEC_BLOCK items a
+   block (more where the pass has more than CORE_VEC_BLOCKS of them), from
+   CORE_VEC_MIN items; each item by the serial loop's own expression */
+enum core_vec { CORE_VEC_MIN = 65536, CORE_VEC_BLOCK = 8192, CORE_VEC_BLOCKS = 1024 };
+enum core_vec_op { CORE_VEC_PRODUCTS = 0, CORE_VEC_COMPANION = 1, CORE_VEC_ENTRIES = 2 };
+typedef struct {
+    const hdl_core_t *c;             /* the call's core */
+    long op;                         /* the pass, enum core_vec_op */
+    long len, blk;                   /* the pass's items, a block's */
+    const uint16_t *gi;              /* PRODUCTS: each stamp's g, by index */
+    const double *gtab;              /* PRODUCTS: the group's distinct g */
+    const int32_t *I;                /* PRODUCTS: each element's two inputs */
+    const double *x;                 /* PRODUCTS: the state */
+    double *Y;                       /* PRODUCTS: each element's two products */
+    long formula, want;              /* the companion's formula, the call's want */
+    long packed;                     /* ENTRIES: J packed, no Geq (PCX_WANT_PACKED) */
+    double a0, a1, a2, h, th, w;     /* the formula's scalars (theta's th, w) */
+    const double *q, *q1, *q2, *iq1; /* COMPANION: the charges, the last current */
+    const double *u;                 /* COMPANION: the sources */
+    const double *Cs, *bG;           /* ENTRIES: the companion's C, G's bins */
+    double *iq, *F;                  /* COMPANION: its outputs */
+    double *Geq, *J;                 /* ENTRIES: its outputs */
+} core_vec_job_t;
 
 /* a fused group's row in `ztab` (`_Core.__init__` writes it, core.c reads
    it): the group's elements, an element's inputs, the temperature's slot

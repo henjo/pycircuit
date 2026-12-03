@@ -18684,3 +18684,61 @@ digests, steps, factorizations, kept hits and fallbacks the census's; the peaks 
 +0.25 % (lines 1, 4.2, 3 %); 7 passes an error test on the pool (9 079 a 3t run); user instructions +0.05 %; user
 CPU +34 / +39 s and cycles +4.6 / +6.7 % (the workers on the blocks and spinning between passes).  6t saved more than
 the ~14 s projected: the merged passes read each input once where the serial chain read it in several.
+
+## 2026-12-03 — 373. VC: the core's vector passes on the pool -- a large circuit's products, companions and entries on the threads, every byte the same
+
+**Why**  Plan 261 L49's lines (6t, the units -g): `pcx_core` 24.7 s of the transient's main thread (3t 13.8 s) while
+the pool's three threads waited -- the companions' `iq` 46 %, a compact group's products (a resistor's two currents
+from its conductance's index) 37 %, the residual F 10 % -- each an element's or an unknown's own value, no
+floating-point sum, and pcx_core tests no flag (its callers do; pool.c raises its workers' flags in the caller's).
+VP's second stage after VL (372); Andreas: "Push and continue".  The lines (plan L51, tc/plan_l51_vc.md) written
+before the prototype: the transient saved >= 5 s (6t) and >= 3 s (3t) in both of a same-session pair, every byte the
+census's, the memory lines, the gold decks' time and bits.
+
+**What.**  core.c: from `CORE_VEC_MIN` (65 536) items, `nthreads` >= 2 and a pool, three passes split in blocks on
+pool.c's pool (`vec_pool`; blocks of `CORE_VEC_BLOCK` 8 192 items, at most `CORE_VEC_BLOCKS` 1 024 of them) -- a
+compact group's products (`compact_products` on each block's elements), the companion with the residual (`iq[j]`
+by the formula, then `F[j]` from it, one pass), and the matrix entries in the packed sets or over all n x n (Geq and
+J = G + Geq, or packed J where the call makes G) -- each item by the serial loop's own expression into its own
+outputs (`vec_passes` fills the job and makes the two calls: pcx_core stays within the loop units' 80 lines).  Below
+the minimum, one thread, no pool or the pool busy, pcx_core's serial loops as they stand: the gold decks' code path
+unchanged.  The pattern's entries in an n x n buffer stay serial (past the minimum only at several
+GB).  Theta's two scalars are made only for theta (another formula's theta may be 0).  core.h: the job
+(`core_vec_job_t`, `enum core_vec`, `enum core_vec_op`) and, at hdl_core_t's end, `vec_n` (OUT, added to: per pass
+the calls the pool made; `_Core` holds the array).
+
+**Tests.**  test_core_pool (new, 45): an RC mesh of 262 x 262 nodes imported as the IBM grids are (68 647 unknowns,
+one compact group of 136 764 resistors, 479 469 pattern entries), each call on four threads against one -- every
+formula and the passes alone, six wants (packed J, packed without G, C alone, I alone, G and I, all), a state scaled
+to 1e305 (the products overflowing) -- every output's and bin's bytes and the flags the same, the pool's calls as the
+call makes them; the mesh's transient on four threads against one (the waveforms, the time points, the counts; the
+run's own core read from its record); a 300-stage chain's full n x n entries (past the minimum, its vectors under it)
+on four against one; a small circuit's transient on four threads makes nothing on the pool.  Bitten, each alone, on
+the final code: the block bound off by one, a block's products from the wrong inputs and into the wrong outputs,
+Gear-2's companion from q1, F from the neighbour's iq, theta's weight multiplied, packed J without G, J without G, the
+minimum inverted, the pool's calls not counted, the serial companion skipped, the pool's flags not raised back
+(pool.c) -- 12 of 12 caught, theta's by test_tran_core's residual against the Python (four threads and one read the
+one scalar) and the flags by the pool's own test_core_threads (which block a worker takes is the scheduler's; a test
+of a localized overflow caught nothing and was not kept).  The four pinned pairs whose C expands core.c / core.h (the
+transient evaluation and the core, the DC base solve, the PCNR DC solve, the stage paths' passes) re-recorded after
+their twins' suites (the core's, the DC Newton's, PCNR's, the stage paths', test_c_abi and test_runtime_map: 869
+passed).  The suite 7 104 passed, 10 skipped, 3 xfailed (VL's 7 059 and the 45 new).
+
+**Measured** (plan L51, 2026-12-03 01:00-01:50; p261/l51; pinned 0-15, 13 GB scope, quiet-gated, perf stat; no
+suspend, no OOM, no error; B = 2466bf7e, V = the build as measured -- the entries' pass then also on the pattern in an
+n x n buffer, which no measured run reaches; the change after re-checked on ibmpg2t: the same calls on the pool, the
+same digest).
+
+The 27 gold decks, a warm round and three interleaved: every digest, step, rejection and Newton count the same B and
+V; summed V / B (median of the rounds) the deck default 0.9979, Radau 0.9991 (line 1.01); no deck of >= 0.2 s above
+1.05 (the largest the default opampal 1.011); VmHWM within +0.2 %.
+
+The census pairs (3t B V V B, 6t V B B V): **the transient 3t 192.4-194.0 -> 183.7-184.1 s (saved 8.7 / 9.9 s, line
+3), 6t 221.8 / 228.7 -> 211.6 / 210.5 s (saved 10.2 / 18.2 s, line 5; B6b a slow run, B's two runs 6.9 s apart)**;
+the import and the DC unchanged; every run's digests, steps, factorizations, kept hits and fallbacks the census's; the
+peaks against the lower base run -0.20 .. +0.33 %; the run core's calls on the pool 3 897 products, 2 598 companions,
+1 345 entries (3t); user instructions +4.2 / +5.9 % (the workers' spin between the calls), cycles within 1 %.
+
+The final code (the entries on the pattern in an n x n buffer serial, `vec_passes`) against the base, a pair a grid
+after (recorded): the transient saved 3t 7.4 / 11.6 s, 6t 11.4 / 16.0 s; the same calls on the pool, every digest the
+census's.

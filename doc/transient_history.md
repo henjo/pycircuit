@@ -6918,3 +6918,22 @@ the waveforms identical; the 27 gold decks' results identical and their
 time unchanged.  The rest of the main thread's vector passes (the
 companions, the Newton iterate's, the sources', the predictor's) are a
 later item.
+
+## VC: the core's vector passes on the pool (2026-12-03)
+
+### `core.c` (`vec_pool`, `vec_companion`, `vec_entries`; `groups_into`, `pcx_core`), `_tran_core._Core.vec_n`
+
+2026-12-03 (`doc/hdl_roadmap_260824.md`, 373).  The evaluation core
+works out, at every Newton iteration of every step, three long lists of
+independent numbers: the currents through every resistor, the companion
+current of every capacitor, and each unknown's residual -- on the IBM
+power grids a million or more of each, all on the main thread while the
+C units' three other threads waited.  Each number depends only on its
+own inputs, so the lists are cut into blocks the thread pool works on
+together, every number by the same arithmetic as before.  From 65 536
+items the core now does that; below it (every everyday deck) its code
+is exactly what it was.  Measured on the IBM grids: the transient
+ibmpg3t 193 -> 184 s, ibmpg6t 222 -> 211 s, the waveforms identical; the
+27 gold decks' results identical and their time unchanged.  With the
+error test's passes (`## VL`) the two stages took ibmpg6t's transient
+from 244 to 211 s.

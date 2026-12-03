@@ -222,7 +222,9 @@ PAIRS = {
                '`jacobian_only` and `residual_only` are its other two sites.  The fused '
                'kernels of a call may run on a pool of threads (roadmap 220; pool.c since '
                'roadmap 232): each element\'s call the same, into its own rows, the bins '
-               'summed after in their order',
+               'summed after in their order; from `CORE_VEC_MIN` items a compact group\'s '
+               'products, the companion with the residual and the entries in blocks on the '
+               'pool, each item the serial loop\'s expression (roadmap 373)',
         'reference': ['pycircuit.circuit._tran_companion:_CompanionModel._residual_and_jacobian',
                       'pycircuit.circuit._tran_companion:_CompanionModel._companion_at',
                       'pycircuit.circuit._tran_companion:_CompanionModel._C_at_state',
@@ -1241,7 +1243,7 @@ RECORD = {
     'the kernel call and the pass driver': ('ef3f2c059587', '5a9e89626ca0'),
     'the limiting loop and the walk': ('6100313c0fdb', 'b3cf8aef45d6'),
     'the limiter laws and their C prelude': ('9b7944f9c0dd', '89740e765ff7'),
-    'the transient evaluation and the core': ('706d3004b647', '1ec80dc6c238'),
+    'the transient evaluation and the core': ('706d3004b647', '034dc45fd339'),
     'the assembly loops and the plan': ('699f39caddd9', '8d6122f53d51'),
     'the sources and their direct pass': ('66a124c5ad7c', '469ea0bfb88c'),
     'the sine and its scalar form': ('5096cada457f', '827ecf798b4d'),
@@ -1249,12 +1251,12 @@ RECORD = {
     'the insert and its small copy': ('8b4df58556f0', '4827f496e6dd'),
     'the Newton solve and its C': ('af86cba036de', '2297646f5e03'),
     'the error test and its C': ('c0cae58efcea', '371d5eead954'),
-    'the DC base solve and its C': ('593876e975ff', '091dd64d4f70'),
-    'the PCNR DC solve and its C': ('1620fe1991b0', '3583a31af2a3'),
+    'the DC base solve and its C': ('593876e975ff', '87059faade62'),
+    'the PCNR DC solve and its C': ('1620fe1991b0', 'e33d0998d86d'),
     'the stage predictor and its multistep fast path': ('c010f907bf3e', '2820336205dd'),
     'the stepping loop and its unread Jacobian': ('a3f5170d1259', 'b36c7fbfc6e8'),
     "the printed passes and the class's kernel": ('e61140203114', '3372d6f113e4'),
-    "the stage paths' passes and the core's": ('7706b1247670', '24b3920f7259'),
+    "the stage paths' passes and the core's": ('7706b1247670', 'fe90c9860822'),
     'the coupled stage Newton and its C': ('516563e96a5c', '9366d9d19865'),
     "the walk's stage block and the C stage Newton's last assembly": ('7210b37a2ef6', 'a14a1a484071'),
     "the converged stage replay and the shooting's last walk": ('9d058eee8b3d', '5bc8e5eeda8c'),
