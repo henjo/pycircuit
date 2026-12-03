@@ -326,6 +326,13 @@ class _Ctx:
         self.cC_inplace = not core.packed and n * n >= _cbuild.INPLACE_MIN_ENTRIES
         s.sets = s.packed = int(core.packed)
         self.pk = None
+        ## (THE VECTOR PASSES ON THE POOL, newton.h: the threads the core's are,
+        ## kept by `set_threads`, and pool.c's pool -- the iteration's passes over
+        ## the vectors split from newton.c's minimum, every byte as one thread
+        ## makes it)
+        from pycircuit.circuit import _tran_core
+        _tran_core._threaded(s)
+        s.pool_fn = ffi.cast('void *', _tran_core.pool_address())
         self.keep.append(fb('int64_t *', self.ipiv64))
         s.ipiv64 = self.keep[-1]
         self.keep.append(fb('int *', self.ipiv32))

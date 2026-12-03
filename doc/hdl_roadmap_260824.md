@@ -18742,3 +18742,51 @@ peaks against the lower base run -0.20 .. +0.33 %; the run core's calls on the p
 The final code (the entries on the pattern in an n x n buffer serial, `vec_passes`) against the base, a pair a grid
 after (recorded): the transient saved 3t 7.4 / 11.6 s, 6t 11.4 / 16.0 s; the same calls on the pool, every digest the
 census's.
+
+## 2026-12-03 — 374. VN: the Newton iterate's vector passes on the pool -- the step's drops, scans, copies and x + b on the threads, every byte the same
+
+**Why**  Plan 261 L49's lines (6t, -g): newton.c's `iterate` 17.0 s of the transient's main thread (3t 11.0 s) -- the
+reference row's drop and put-back 34 %, x + b, -F, the copies, the finiteness scans -- and `memmove` under
+`pcx_newton` 6.2 s (3t 4.1 s), most of it a kept factor's values copied into kAx at each kept hit: about a dozen
+passes over n a step on the IBM grids (one Newton iteration a step), elementwise, scans or copies, no floating-point
+sum, while the pool waited.  VP's third stage after VL (372) and VC (373); Andreas: "Yes".  The lines (plan L52,
+tc/plan_l52_vn.md) written before the prototype: the transient saved >= 4 s (6t) and >= 2.5 s (3t) in both of a
+same-session pair, every byte the census's, the memory lines, the gold decks' time and bits.
+
+**What.**  newton.c: one helper, `nv` -- a pass of newton.h's job (`newton_vec_t`, `enum newton_vec`, `enum
+newton_vec_op`) in blocks, each element by the serial loop's expression, a scan's verdict the AND of its blocks' --
+for remove_row_col's drop (the seed into x), insert_row's put-back with the full x's scan (`evaluate`'s, bail `x`;
+`fold`'s, no scan), F's drop with `b = -F_r` (one pass), the finiteness scans of kAx and of b (`sparse_full`,
+`solve_step`'s chords, the growth of one's), the copies (`rb`, `x = x_next`, a kept factor's values into kAx), and
+the step `x_next = x + b` with `xd = b` and x_next's scan where no limiter walks (`next_x`, which keeps the walk's
+course as it stands; `iterate` within 80 lines).  The bails and their order are the serial chain's.  From
+`NEWTON_VEC_MIN` (65 536) entries, `nthreads` >= 2 and a pool, the blocks (8 192 entries, at most 1 024) on pool.c's
+pool; else one block on the caller.  newton_t gains at its end `nthreads`, `pool_fn` (`_Ctx`: `_tran_core._threaded`,
+`pool_address`) and `pooled` (OUT).  Not here: the convergence test, the rounding floor, the chord's tests, the
+limiter walk, the sparse validation's sums, the held values' copies.
+
+**Tests.**  test_newton_pool (new, 5): on test_core_pool's RC mesh (68 647 unknowns), the transient on four threads
+against one (the waveforms, the time points, the counts the same; the Newton contexts' passes on the pool counted with
+four, none with one); a NaN planted in the C's own copy of the seed (bail `x`) or of the sources (bail `bnonfinite`)
+on the first call, at a block's first entry and in the last block -- the same hand-back and the same run after it on
+both.  Bitten, each alone (the small circuits' C against the Python first, the mesh last, a test past 120 s failing):
+the drop's offset, the put's reference row, the negation dropped, x_next from the neighbour, the step's copy dropped,
+a scan by its last block, the minimum inverted, the copy short by one, the pool not counted, the block bound off by
+one -- 10 of 10 caught (four by the timeout: a broken iterate makes the mesh's transient crawl, not fail).  The five
+pinned pairs whose C expands newton.h (the stepping loop, the Newton solve, the multistep walk, the stage loop, the
+transform loop) re-recorded after their twins' suites (the Newton's, the loops', the walks', the transform's,
+test_c_abi, test_runtime_map, test_newton_pool: 540 passed).  The suite 7 109 passed, 10 skipped, 3 xfailed (VC's
+7 104 and the 5 new).
+
+**Measured** (plan L52, 2026-12-03 07:12-07:59; p261/l52; pinned 0-15, 13 GB scope, quiet-gated, perf stat; no
+suspend, no OOM, no error; B = 00ed687f, V = the build).
+
+The 27 gold decks, a warm round and three interleaved: every digest, step, rejection and Newton count the same B and
+V; summed V / B (median of the rounds) the deck default 1.0010, Radau 0.9996 (line 1.01); no deck of >= 0.2 s above
+1.05 (the largest the default opampal 1.007).
+
+The census pairs (3t B V V B, 6t V B B V): **the transient 3t 185.4-185.7 -> 179.0-180.4 s (saved 5.0 / 6.7 s, line
+2.5), 6t 212.1 / 210.0 -> 206.4 / 200.0 s (saved 5.7 / 10.0 s, line 4)** -- under the ~8-9 s projected from L49's
+shares (not examined); the import and the DC unchanged; every run's digests, steps, factorizations, kept hits and
+fallbacks the census's; the peaks against the lower base run -0.08 .. +0.86 % (the import's: B's own two 0.86 %
+apart); the Newton's passes on the pool 11 100 a 3t run; user instructions -0.2 %.

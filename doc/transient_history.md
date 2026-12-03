@@ -6937,3 +6937,21 @@ ibmpg3t 193 -> 184 s, ibmpg6t 222 -> 211 s, the waveforms identical; the
 27 gold decks' results identical and their time unchanged.  With the
 error test's passes (`## VL`) the two stages took ibmpg6t's transient
 from 244 to 211 s.
+
+## VN: the Newton iterate's vector passes on the pool (2026-12-03)
+
+### `newton.c` (`nv`, `next_x`; `iterate`, `evaluate`, `solve_step`, `sparse_full`, `gather`, `fold`), `_tran_newton_c._Ctx`
+
+2026-12-03 (`doc/hdl_roadmap_260824.md`, 374).  Each Newton iteration
+of a time step also shuffles its vectors: it drops the ground row, puts
+it back, negates the residual, adds the step, copies the result and
+checks every entry is finite -- about a dozen passes over a million and
+a half numbers on the largest IBM grid, each step, on the main thread
+alone.  None adds numbers up, so they are cut into blocks the thread
+pool works on together, every number computed as before.  From 65 536
+unknowns the Newton step now does that; below it one block on one
+thread.  Measured on the IBM grids: the transient ibmpg3t 186 -> 180 s,
+ibmpg6t 211 -> 203 s, the waveforms identical; the 27 gold decks'
+results identical and their time unchanged.  With the error test
+(`## VL`) and the core (`## VC`) the three stages took ibmpg6t's
+transient from 244 to about 203 s.

@@ -40,6 +40,81 @@ static long finish(newton_t *s, long code)
     return code;
 }
 
+/* THE VECTOR PASSES ON THE POOL (newton.h's job): each block by the serial
+   loops' own expressions -- remove_row_col's drop (`pcx_drop_ref`) and
+   insert_row's put-back (`pcx_put_ref`, the full vector's scan after it),
+   F's drop with `b = -F_r`, a finiteness scan, a copy, the step `x_next = x
+   + b` with `xd = b` and x_next's scan -- a block's verdict 1, or 0 where
+   its scan found a value not finite.  From NEWTON_VEC_MIN entries on the
+   pool, whose workers' flags are raised in the caller's (pool.c); else one
+   block, the caller alone */
+static int nv_block(const newton_vec_t *v, long i0, long i1)
+{
+    long i, r = v->r, e = i1 < r ? i1 : r;
+    switch (v->op) {
+    case NEWTON_VEC_DROP:
+    case NEWTON_VEC_DROPNEG:
+        for (i = i0; i < e; i++) v->o[i] = v->a[i];
+        for (i = i0 > r ? i0 : r; i < i1; i++) v->o[i] = v->a[i + 1];
+        if (v->op == NEWTON_VEC_DROPNEG)
+            for (i = i0; i < i1; i++) v->o2[i] = -v->o[i];
+        return 1;
+    case NEWTON_VEC_PUT:
+        for (i = i0; i < e; i++) v->o[i] = v->a[i];
+        if (i0 <= r && r < i1) v->o[r] = 0.0;
+        for (i = i0 > r + 1 ? i0 : r + 1; i < i1; i++) v->o[i] = v->a[i - 1];
+        if (v->scan)
+            for (i = i0; i < i1; i++) if (!isfinite(v->o[i])) return 0;
+        return 1;
+    case NEWTON_VEC_FINITE:
+        for (i = i0; i < i1; i++) if (!isfinite(v->a[i])) return 0;
+        return 1;
+    case NEWTON_VEC_COPY:
+        memcpy(v->o + i0, v->a + i0, (size_t) (i1 - i0) * sizeof(double));
+        return 1;
+    default:   /* NEWTON_VEC_STEP */
+        for (i = i0; i < i1; i++) v->o[i] = v->a[i] + v->b[i];
+        for (i = i0; i < i1; i++) v->o2[i] = v->b[i];
+        for (i = i0; i < i1; i++) if (!isfinite(v->o[i])) return 0;
+        return 1;
+    }
+}
+
+/* the job's blocks [lo, hi) (a pool_range_t) */
+static void nv_range(const void *jv, long lo, long hi)
+{
+    newton_vec_t *v = (newton_vec_t *) jv;
+    long b;
+    for (b = lo; b < hi; b++) {
+        long i0 = b * v->blk, i1 = i0 + v->blk < v->len ? i0 + v->blk : v->len;
+        v->bok[b] = (unsigned char) nv_block(v, i0, i1);
+    }
+}
+
+/* pass `op` over `len` entries -- `a` in, `o` (and `o2`, `b`) as the op
+   reads them, `scan` PUT's -- on the pool or the caller: 1 where every
+   block's verdict holds, else 0 */
+static int nv(newton_t *s, long op, long len, const double *a, const double *b, double *o,
+              double *o2, long scan)
+{
+    newton_vec_t v;
+    long nb = 1, k;
+    v.op = op, v.r = s->iref, v.len = len, v.blk = len, v.scan = scan;
+    v.a = a, v.b = b, v.o = o, v.o2 = o2;
+    if (len < 1) return 1;
+    if (len >= NEWTON_VEC_MIN && s->nthreads >= 2 && s->pool_fn) {
+        v.blk = (len + NEWTON_VEC_BLOCKS - 1) / NEWTON_VEC_BLOCKS;
+        if (v.blk < NEWTON_VEC_BLOCK) v.blk = NEWTON_VEC_BLOCK;
+        nb = (len + v.blk - 1) / v.blk;
+    }
+    if (nb > 1 && ((pool_fn_t) s->pool_fn)((void *) nv_range, &v, nb, s->nthreads))
+        s->pooled++;
+    else
+        nv_range(&v, 0, nb);
+    for (k = 0; k < nb; k++) if (!v.bok[k]) return 0;
+    return 1;
+}
+
 /* `_C_lookup`'s equality test of the full seed it evaluates against the
    cached state: elementwise == (`alltrue(x_cached == x)`, a NaN never
    equal), the full seed being insert_row(x) -- +0.0 at the reference, so
@@ -88,13 +163,13 @@ static int full_kept(newton_t *s);
 static void kept_tag(const newton_t *s);
 static long sparse_full(newton_t *s, long m)
 {
-    long i, k;
+    long i;
     double max_b = 0.0, max_r = 0.0, scale;
     /* (THE AFFINE STEP: kAx as it was -- scanned when gathered; THE KEPT
        KEYS: a factor's values) */
-    if (!s->jkey_held && !s->kept_src)
-        for (k = 0; k < s->knnz; k++) if (!isfinite(s->kAx[k])) return NEWTON_BAIL_JNONFINITE;
-    for (i = 0; i < m; i++) if (!isfinite(s->b[i])) return NEWTON_BAIL_BNONFINITE;
+    if (!s->jkey_held && !s->kept_src && !nv(s, NEWTON_VEC_FINITE, s->knnz, s->kAx, 0, 0, 0, 0))
+        return NEWTON_BAIL_JNONFINITE;
+    if (!nv(s, NEWTON_VEC_FINITE, m, s->b, 0, 0, 0, 0)) return NEWTON_BAIL_BNONFINITE;
     if (!s->klu_num) {
         pcx_held_lost(s->held_st, s->held_v, s->knnz);
         s->klu_num = ((klu_factor_t) s->klu_factor)(s->kAp, s->kAi, s->kAx, s->klu_sym,
@@ -105,8 +180,7 @@ static long sparse_full(newton_t *s, long m)
             return NEWTON_BAIL_KLU_SOLVE;
         return 0;
     }
-    if (!s->growth_one)
-        for (i = 0; i < m; i++) s->rb[i] = s->b[i];
+    if (!s->growth_one) nv(s, NEWTON_VEC_COPY, m, s->b, 0, s->rb, 0, 0);
     if (s->jkey_held && s->held_st && s->held_st[PCX_HELD_OK]) {
         /* (THE AFFINE STEP: the numeric holds kAx -- refactored on it, or
            found holding it, by the call that gathered it, and nothing since:
@@ -128,8 +202,7 @@ static long sparse_full(newton_t *s, long m)
         /* THE GROWTH OF ONE: kAx finite (scanned above, or as gathered, or a
            factor's values), a finite x is held or kept, a non-finite one fails
            and is not kept (pcx_rgrowth_keeps) */
-        for (i = 0; i < m; i++) if (!isfinite(s->b[i])) return NEWTON_BAIL_KLU_RESIDUAL;
-        return 0;
+        return nv(s, NEWTON_VEC_FINITE, m, s->b, 0, 0, 0, 0) ? 0 : NEWTON_BAIL_KLU_RESIDUAL;
     }
     /* the validation's verdict by the sparse sum's bound where it decides
        (pcx_verdict.h: whatever the order); else -- packed, every time -- the
@@ -169,19 +242,19 @@ static long sparse_full(newton_t *s, long m)
    raises LinAlgError).  `finite`: the dense J's entries.  0, or the bail */
 static long solve_step(newton_t *s, long it, int finite, void **num)
 {
-    long m = s->n - 1, i, k;
+    long m = s->n - 1;
     int m32 = (int) m, one32 = 1, info32 = 0;
     int64_t m64 = m, one64 = 1, info64 = 0;
     char trans = 'N';
     if (s->chord && s->klu_sym) {
         if (it == 0) {
             long st;
-            for (k = 0; k < s->knnz; k++) if (!isfinite(s->kAx[k])) return NEWTON_BAIL_JNONFINITE;
-            for (i = 0; i < m; i++) if (!isfinite(s->b[i])) return NEWTON_BAIL_BNONFINITE;
+            if (!nv(s, NEWTON_VEC_FINITE, s->knnz, s->kAx, 0, 0, 0, 0)) return NEWTON_BAIL_JNONFINITE;
+            if (!nv(s, NEWTON_VEC_FINITE, m, s->b, 0, 0, 0, 0)) return NEWTON_BAIL_BNONFINITE;
             /* `solve`'s sequence on the chord's numeric: the right-hand side
                kept for the residual (`rb`), the step into `b`; R the dense
                test's scratch (the full Newton's J reduced: not this call's) */
-            for (i = 0; i < m; i++) s->rb[i] = s->b[i];
+            nv(s, NEWTON_VEC_COPY, m, s->b, 0, s->rb, 0, 0);
             /* (the chord's own numeric: no values held -- pcx_held.h) */
             st = pcx_klu_step(&s->ck, s->rb, s->b, s->ry, s->ckt, m, !s->packed, NULL, NULL,
                               NULL);
@@ -191,7 +264,7 @@ static long solve_step(newton_t *s, long it, int finite, void **num)
             *num = s->ck.klu_out;
             return 0;
         }
-        for (i = 0; i < m; i++) if (!isfinite(s->b[i])) return NEWTON_BAIL_BNONFINITE;
+        if (!nv(s, NEWTON_VEC_FINITE, m, s->b, 0, 0, 0, 0)) return NEWTON_BAIL_BNONFINITE;
         if (!((klu_solve_t) s->klu_solve)(s->klu_sym, *num, m32, 1, s->b, s->klu_common))
             return NEWTON_BAIL_KLU_SOLVE;
     } else if (s->chord) {
@@ -200,7 +273,7 @@ static long solve_step(newton_t *s, long it, int finite, void **num)
             ((dgetrf32_t) s->dgetrf)(&m32, &m32, s->A, &m32, s->ipiv32, &info32);
             if (info32 != 0) return NEWTON_BAIL_GETRF;
         }
-        for (i = 0; i < m; i++) if (!isfinite(s->b[i])) return NEWTON_BAIL_BNONFINITE;
+        if (!nv(s, NEWTON_VEC_FINITE, m, s->b, 0, 0, 0, 0)) return NEWTON_BAIL_BNONFINITE;
         ((dgetrs32_t) s->dgetrs)(&trans, &m32, &one32, s->A, &m32, s->ipiv32, s->b, &m32,
                                &info32, 1);
         if (info32 != 0) return NEWTON_BAIL_GETRS;
@@ -231,6 +304,20 @@ static long limit_step(newton_t *s, walk_fn_t walk, long n, long r)
     if (e < s->wn) return NEWTON_BAIL_WALKSTOP;
     pcx_drop_ref(s->xnf, s->xn, n, r);
     for (i = 0; i < m; i++) s->xd[i] = s->xn[i] - s->x[i];
+    return 0;
+}
+
+/* `x_next = x + xdiff`, the limiter (`limit_step`), and a non-finite x_next
+   handed back -- the next evaluation would not be the core's, and the
+   convergence test reads every |x| and |x_next| finite.  No walk: one pass,
+   `xd` the step itself.  0, or the bail */
+static long next_x(newton_t *s, walk_fn_t walk, long n, long r)
+{
+    long m = n - 1, i, st;
+    if (!walk) return nv(s, NEWTON_VEC_STEP, m, s->x, s->b, s->xn, s->xd, 0) ? 0 : NEWTON_BAIL_XNEXT;
+    for (i = 0; i < m; i++) s->xn[i] = s->x[i] + s->b[i];
+    if ((st = limit_step(s, walk, n, r)) != 0) return st;
+    for (i = 0; i < m; i++) if (!isfinite(s->xn[i])) return NEWTON_BAIL_XNEXT;
     return 0;
 }
 
@@ -373,7 +460,7 @@ static int floor_holds(newton_t *s, long m)
    factors (lte_held: Jj not written).  Cj is both Cin and C: the passes
    always have C, so the companion reads the C just made; F is not written
    (no PCX_PASS_I) */
-static void fold(newton_t *s, core_fn_t core, long n, long r)
+static void fold(newton_t *s, core_fn_t core, long n)
 {
     long want = s->lte_held ? PCX_PASS_C : s->fold_j;
     /* (THE AFFINE C: Cj holding the run's one C, q alone -- Geqj from it) */
@@ -382,7 +469,7 @@ static void fold(newton_t *s, core_fn_t core, long n, long r)
         s->c_spared++;
     }
     s->c_made = (want & PCX_PASS_C) != 0;
-    pcx_put_ref(s->x, s->xc, n, r);
+    nv(s, NEWTON_VEC_PUT, n, s->x, 0, s->xc, 0, 0);
     core(s->core, s->xc, s->T,
          want | s->pattern | (s->sets ? PCX_WANT_SETS : 0),
          s->formula,
@@ -515,7 +602,7 @@ static void gather(newton_t *s, long it, int packed, const double *J)
 {
     long k;
     if (s->kept_src) {
-        memcpy(s->kAx, s->kept_src, (size_t) s->knnz * sizeof(double));
+        nv(s, NEWTON_VEC_COPY, s->knnz, s->kept_src, 0, s->kAx, 0, 0);
         (void) jkey_gather(s, it);
     } else if (jkey_gather(s, it) && packed) {
         for (k = 0; k < s->knnz; k++) {
@@ -603,7 +690,7 @@ static int early(newton_t *s, const double *q, void *num)
 static long evaluate(newton_t *s, long it, int full, long first_bits, const double *Cin0,
                      int *finite, void *num)
 {
-    long n = s->n, m = n - 1, r = s->iref, i, k;
+    long n = s->n, m = n - 1, r = s->iref, k;
     core_fn_t core = (core_fn_t) s->core_fn;
     const double *Cin;
     long bits;
@@ -614,8 +701,7 @@ static long evaluate(newton_t *s, long it, int full, long first_bits, const doub
     /* insert_row: the full x of this evaluation; a non-finite one hands
        back (`_tran_core.evaluate` declines one: the Python's course is
        not the core's) */
-    pcx_put_ref(s->x, s->xf, n, r);
-    for (i = 0; i < n; i++) if (!isfinite(s->xf[i])) return NEWTON_BAIL_X;
+    if (!nv(s, NEWTON_VEC_PUT, n, s->x, 0, s->xf, 0, 1)) return NEWTON_BAIL_X;
     if (full) {
         bits = (it == 0) ? first_bits : PCX_WANT_ALL;
         Cin = (it == 0 && Cin0) ? Cin0 : C;
@@ -647,8 +733,7 @@ static long evaluate(newton_t *s, long it, int full, long first_bits, const doub
         return NEWTON_EARLY;
     /* `-F_s`: F reduced, negated (no scaler: `_tran_newton_c` declines
        one, and NoneScaler's leaves J and F as they are) */
-    pcx_drop_ref(F, s->Fr, n, r);
-    for (i = 0; i < m; i++) s->b[i] = -s->Fr[i];
+    nv(s, NEWTON_VEC_DROPNEG, m, F, 0, s->Fr, s->b, 0);
     if (full && s->klu_sym) {
         /* the pattern's values (`gather`), the full Newton's validation
            reading J reduced itself (`R`) */
@@ -691,7 +776,7 @@ static long evaluate(newton_t *s, long it, int full, long first_bits, const doub
    first evaluation used */
 static long iterate(newton_t *s, void **num, const double *cin, const double **c0)
 {
-    long n = s->n, m = n - 1, r = s->iref, it, i, st;
+    long n = s->n, m = n - 1, r = s->iref, it, st;
     int finite = 1;   /* the last full iteration's J: every entry finite */
     core_fn_t core = (core_fn_t) s->core_fn;
     walk_fn_t walk = (walk_fn_t) s->walk_fn;
@@ -712,7 +797,7 @@ static long iterate(newton_t *s, void **num, const double *cin, const double **c
     /* the seed, reduced (remove_row_col); a hit evaluates without the C
        pass, its C the cached one: as `_tran_core.evaluate` drops its C bit
        on `_C_lookup`'s hit */
-    pcx_drop_ref(s->xseed, s->x, n, r);
+    nv(s, NEWTON_VEC_DROP, m, s->xseed, 0, s->x, 0, 0);
     Cin0 = first_c(s, cin, m, r);
     if (c0) *c0 = Cin0 ? Cin0 : s->C0;
     first_bits = Cin0 ? (PCX_PASS_G | PCX_PASS_I) : PCX_WANT_ALL;
@@ -722,13 +807,7 @@ static long iterate(newton_t *s, void **num, const double *cin, const double **c
         if ((st = evaluate(s, it, full, first_bits, Cin0, &finite, *num)) != 0)
             return finish(s, st);
         if ((st = solve_step(s, it, finite, num)) != 0) return finish(s, st);
-        /* `x_next = x + xdiff` */
-        for (i = 0; i < m; i++) s->xn[i] = s->x[i] + s->b[i];
-        if ((st = limit_step(s, walk, n, r)) != 0) return finish(s, st);
-        /* a non-finite x_next hands back: the next evaluation would not be
-           the core's (and the test below reads every |x| and |x_next|
-           finite) */
-        for (i = 0; i < m; i++) if (!isfinite(s->xn[i])) return finish(s, NEWTON_BAIL_XNEXT);
+        if ((st = next_x(s, walk, n, r)) != 0) return finish(s, st);
         /* (THE FIRST ITERATE ACCEPTED, newton.h `first_iter`: the full
            Newton's first iterate on an affine residual, untested) */
         st = (it == 0 && s->first_iter && !s->chord && !walk) ? 1 : converged(s, m);
@@ -745,7 +824,7 @@ static long iterate(newton_t *s, void **num, const double *cin, const double **c
             have_size = 1;
         }
         if (st) {
-            for (i = 0; i < m; i++) s->x[i] = s->xn[i];
+            nv(s, NEWTON_VEC_COPY, m, s->xn, 0, s->x, 0, 0);
             /* (the error test on the seed's factors: the sparse chord
                converged within `lte_seed` iterations -- its numeric is this
                call's) */
@@ -753,14 +832,14 @@ static long iterate(newton_t *s, void **num, const double *cin, const double **c
                           && s->iters <= s->lte_seed;
             /* (THE AFFINE STEP's: on the Newton's own numeric) */
             if (affine_test(s, it, walk)) s->lte_held = 1;
-            if (s->fold_j) fold(s, core, n, r);
+            if (s->fold_j) fold(s, core, n);
             return finish(s, NEWTON_CONVERGED);
         }
         if (s->chord && chord_breaks(s, m, &prev, &have_prev))
             return finish(s, NEWTON_BAIL_CHORDBREAK);
         if (s->chord) dom = chord_dominant(s, m, &dom_d);
         /* `x = x_next` */
-        for (i = 0; i < m; i++) s->x[i] = s->xn[i];
+        nv(s, NEWTON_VEC_COPY, m, s->xn, 0, s->x, 0, 0);
     }
     /* the last iteration's residual scale |J| |x_next| (its test made it
        only where the update's held), for the iteration limit's report

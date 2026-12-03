@@ -389,7 +389,39 @@ typedef struct {
     long cj_held;         /* LOOP: 1 where Cj holds it, else 0 */
     long c_made;          /* OWN: 1 where this call's fold made a C pass into Cj */
     long c_spared;        /* OWN: the C passes the held C spared this call (0-2) */
+    /* THE VECTOR PASSES ON THE POOL (newton.c's `nv`): from NEWTON_VEC_MIN
+       entries the iteration's passes over the vectors -- the reference row's
+       drop and put-back, F's drop with -F, the finiteness scans, the copies,
+       the step -- in blocks across `nthreads` threads of pool.c's pool
+       (`pool_fn`, a pool_fn_t: `_tran_core.pool_address`); NULL or fewer
+       than two threads, the caller alone.  Every byte as one thread makes it.
+       [ctx]: `_Ctx` sets both, `_tran_core.set_threads` keeps the count */
+    long nthreads;
+    void *pool_fn;
+    long pooled;          /* OUT, added to: the passes made on the pool */
 } newton_t;
+
+/* THE VECTOR PASSES ON THE POOL's job (newton.c's `nv`): one pass over a
+   vector's entries in blocks -- NEWTON_VEC_BLOCK entries (more where the
+   vector has more than NEWTON_VEC_BLOCKS of them), on the pool from
+   NEWTON_VEC_MIN entries -- each element by the serial loop's expression,
+   a scan's verdict the AND of its blocks' */
+enum newton_vec { NEWTON_VEC_MIN = 65536, NEWTON_VEC_BLOCK = 8192, NEWTON_VEC_BLOCKS = 1024 };
+enum newton_vec_op {
+    NEWTON_VEC_DROP = 0, NEWTON_VEC_DROPNEG = 1, NEWTON_VEC_PUT = 2, NEWTON_VEC_FINITE = 3,
+    NEWTON_VEC_COPY = 4, NEWTON_VEC_STEP = 5
+};
+typedef struct {
+    long op;                   /* the pass, enum newton_vec_op */
+    long r;                    /* the reference row (DROP, DROPNEG, PUT) */
+    long len, blk;             /* the pass's entries, a block's */
+    long scan;                 /* PUT: the full vector's finiteness verdict too */
+    const double *a;           /* the input (STEP: x) */
+    const double *b;           /* STEP: the step */
+    double *o;                 /* the output (STEP: x_next) */
+    double *o2;                /* DROPNEG: -F reduced (b); STEP: the step's copy (xd) */
+    unsigned char bok[NEWTON_VEC_BLOCKS];   /* each block's verdict */
+} newton_vec_t;
 
 /* THE KEPT KEYS' entries (newton_t's `tag_find`, `tag_set`, `tag_clear`) */
 typedef const double *(*pcx_tag_find_t)(void *, const double *);
