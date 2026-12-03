@@ -41,6 +41,7 @@ an ``OFF`` flag, an option group, a ``.print`` -- goes into `report`, as
 does a second element of one flat name (renamed ``name#1``).  A name
 with a ``.`` is refused.  The SPICE benchmark plan's stage 2.
 """
+import itertools
 import re
 from array import array
 from dataclasses import dataclass
@@ -555,12 +556,51 @@ class _Take:
         self.sa, self.sb = [], []
         self.short_names = array('q')
         self.hash_name = hash        # a name's hash (`_bulkread_c.read` sets its own)
+        self.cid = None             # by kind the C's held takes' node ids, chunks of (a, b)
+        self.cnames = None          # the C's nodes' names by id
+        self._keys = None           # `coded`'s keys: (its map, each id's key, the keys' nodes)
 
     #: `_value` remembers at most this many texts
     NUMBERS_HELD = 1 << 16
 
     def mark(self):
         return tuple(self._count)
+
+    def materialize(self, k):
+        """The C's held takes of kind `k` (`cid`) as names in `a` and `b`,
+        after those there: a Python take or a record of that kind comes
+        next."""
+        get = self.cnames.__getitem__
+        for ia, ib in self.cid[k]:
+            self.a[k].extend(map(get, ia.tolist()))
+            self.b[k].extend(map(get, ib.tolist()))
+        self.cid[k].clear()
+
+    def coded(self, k, tr):
+        """The bank of kind `k` from the C's held takes alone: `(nodes, a,
+        b)` as `_add_banks` makes them from their names mapped by `tr`
+        (`_Importer.node_map`) -- the nodes in the order they first come in
+        `a` then `b`, the codes their places.  Each id's mapped node a dense
+        key (one dict over the 2.4 M ids' nodes, made once a map), the order
+        by a stable sort of the keys."""
+        if self._keys is None or self._keys[0] is not tr:
+            names = self.cnames
+            fin = list(map(tr.get, names, names))
+            kd = dict.fromkeys(fin)
+            kd = dict(zip(kd, range(len(kd))))
+            self._keys = (tr, np.fromiter(map(kd.__getitem__, fin), np.int64, len(fin)), list(kd))
+        _tr, keys, objs = self._keys
+        fa = keys[np.concatenate([ia for ia, _ib in self.cid[k]])]
+        fb = keys[np.concatenate([ib for _ia, ib in self.cid[k]])]
+        cat = np.concatenate((fa, fb))
+        order = np.argsort(cat, kind='stable')
+        srt = cat[order]
+        first = np.ones(srt.size, bool)
+        np.not_equal(srt[1:], srt[:-1], out=first[1:])
+        seq = srt[first][np.argsort(order[first], kind='stable')]
+        code = np.empty(len(objs), np.int64)
+        code[seq] = np.arange(seq.size)
+        return [objs[x] for x in seq.tolist()], code[fa], code[fb]
 
     def read(self, path, title):
         """The netlist's top file `path` read in C (`_bulkread_c.read`):
@@ -593,6 +633,8 @@ class _Take:
             return False
         if k == 2 and 0.0 in vals[3:7]:
             self.zero_edges = True
+        if self.cid is not None and self.cid[k]:
+            self.materialize(k)     # (the C's takes before this one first)
         self.a[k].append(self.interned.setdefault(n1, n1))
         self.b[k].append(self.interned.setdefault(n2, n2))
         self.value[k].extend(vals)
@@ -699,20 +741,24 @@ def _bankable(m):
     return None
 
 
-def _add_banks(cir, banks):
+def _add_banks(cir, banks, ready=None):
     """The gathered resistors, capacitors and pulse current sources as banks
     of `cir` (`SubCircuit.add_bank`): their nodes in the order they first
-    come."""
+    come.  `ready`: a kind's bank made already (`_Importer.bank_coded`), in
+    its place."""
     for kind, (a, b, value, wave) in banks.items():
+        if ready and kind in ready:
+            nodes, ca, cb, cv, cw = ready[kind]
+            if len(cv):
+                cir.add_bank(f'bank:{kind}', kind, nodes, ca, cb, cv, cw)
+            continue
         if not value:
             continue
-        code, nodes = {}, []
-        for nd in a + b:
-            if nd not in code:
-                code[nd] = len(nodes)
-                nodes.append(nd)
-        cir.add_bank(f'bank:{kind}', kind, nodes, [code[nd] for nd in a],
-                     [code[nd] for nd in b], value, wave if kind == 'I' else None)
+        ## (the first occurrence's object kept, as a loop over `a + b` keeps it)
+        nodes = list(dict.fromkeys(itertools.chain(a, b)))
+        code = dict(zip(nodes, range(len(nodes))))
+        cir.add_bank(f'bank:{kind}', kind, nodes, list(map(code.__getitem__, a)),
+                     list(map(code.__getitem__, b)), value, wave if kind == 'I' else None)
 
 
 class _Importer:
@@ -904,18 +950,40 @@ class _Importer:
             cir[m.name] = m.cls(*nodes, **params)
         if banks is None:
             return cir
+        ready = {}
         if self.take is not None:
-            self.out.bulk_read = dict(zip('RCI', (len(x) for x in self.take.a)))
+            take = self.take
+            self.out.bulk_read = dict(zip('RCI', take._count))
             for k in range(3):
-                self.bank_taken(banks, k, len(self.take.a[k]), done)
-                self.take.a[k].clear()
-                self.take.b[k].clear()
-        _add_banks(cir, banks)
-        counts = [len(banks[k][2]) for k in 'RCI']
+                if take.cid is not None and take.cid[k] and not take.a[k] and not banks['RCI'[k]][0]:
+                    ready['RCI'[k]] = self.bank_coded(k)
+                    continue
+                if take.cid is not None and take.cid[k]:
+                    take.materialize(k)
+                self.bank_taken(banks, k, len(take.a[k]), done)
+                take.a[k].clear()
+                take.b[k].clear()
+            if take.cid is not None:
+                take.cid, take.cnames, take._keys = ([], [], []), None, None
+        _add_banks(cir, banks, ready)
+        counts = [len(ready[k][3]) if k in ready else len(banks[k][2]) for k in 'RCI']
         if any(counts):
             self.note(self.net.files[0], 'bulk: {} resistors, {} capacitors, {} pulse current '
                                          'sources held as banks, no element each'.format(*counts))
         return cir
+
+    def bank_coded(self, k):
+        """The bank of kind `k` whose every element the C took (no record of
+        its kind, no Python take): `(nodes, a, b, value, wave)` for
+        `add_bank` -- the nodes and codes from the ids (`_Take.coded`), the
+        values as `bank_taken` makes them."""
+        take = self.take
+        nodes, a, b = take.coded(k, self.node_map())
+        if k < 2:
+            return nodes, a, b, take.value[k], None
+        g = ([], [], array('d'), array('d'))
+        self.pulses_taken(g, 0, take._count[2])
+        return nodes, a, b, g[2], g[3]
 
     def bank_taken(self, banks, k, upto, done):
         """The lines of kind `k` (0 R, 1 C, 2 I) `take` held, from the
@@ -923,22 +991,52 @@ class _Importer:
         record's element: their nodes through `merged`, ``0`` the ground; a
         pulse's DC current 0.0 and its zero edges `.tran`'s (TSTEP for tr
         and tf, TSTOP for pw and per: `waveform`'s)."""
+        take = self.take
+        if take.cid is not None and take.cid[k]:
+            take.materialize(k)     # (a record of this kind: the C's takes as names)
         lo = done[k]
         if upto <= lo:
             return
-        g, take, merged = banks['RCI'[k]], self.take, self.out.merged or {}
+        g, tr = banks['RCI'[k]], self.node_map()
         for side, src in ((g[0], take.a[k]), (g[1], take.b[k])):
-            side.extend(gnd if n == '0' else n for n in (merged.get(x, x) for x in src[lo:upto]))
+            part = src[lo:upto]
+            side.extend(map(tr.get, part, part))
         if k < 2:
             g[2].extend(take.value[k][lo:upto])
         else:
-            w, tran = take.value[2], self.out.tran
-            for e in range(lo, upto):
-                v1, v2, td, tr, tf, pw, per = w[7 * e:7 * e + 7]
-                g[2].append(0.0)
-                g[3].extend((v1, v2, td, tr or tran['tstep'], tf or tran['tstep'],
-                             pw or tran['tstop'], per or tran['tstop']))
+            self.pulses_taken(g, lo, upto)
         done[k] = upto
+
+    def node_map(self):
+        """`bank_taken`'s map of a taken node's name: `merged`'s, then ``0``
+        the ground (`gnd`) -- a name it lacks is its own -- made once a
+        build."""
+        merged = self.out.merged
+        held = self.__dict__.get('_node_map')
+        if held is None or held[0] is not merged:
+            tr = {x: (gnd if v == '0' else v) for x, v in (merged or {}).items()}
+            tr.setdefault('0', gnd)
+            held = self._node_map = (merged, tr)
+        return held[1]
+
+    #: `pulses_taken`'s rows at a time
+    PULSE_ROWS = 65536
+
+    def pulses_taken(self, g, lo, upto):
+        """The pulse sources `take` held, `lo` to `upto`, into the bank `g`:
+        each one's DC current 0.0, its pulse as written but a zero edge
+        `.tran`'s (`tr or tstep`: 0.0 and -0.0 replaced, a NaN kept; `.tran`
+        read only for a zero), `PULSE_ROWS` at a time."""
+        w, tran = np.frombuffer(self.take.value[2], np.float64), self.out.tran
+        for r0 in range(lo, upto, self.PULSE_ROWS):
+            r1 = min(upto, r0 + self.PULSE_ROWS)
+            rows = w[7 * r0:7 * r1].reshape(-1, 7).copy()
+            for col, key in ((3, 'tstep'), (4, 'tstep'), (5, 'tstop'), (6, 'tstop')):
+                zero = rows[:, col] == 0
+                if zero.any():
+                    rows[zero, col] = tran[key]
+            g[2].frombytes(bytes(8 * (r1 - r0)))
+            g[3].frombytes(rows.tobytes())
 
     def add(self, f, kind, nodes, cls, params, model=None):
         for n in [f.name] + nodes:

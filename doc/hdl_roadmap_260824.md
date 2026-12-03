@@ -18908,3 +18908,61 @@ C's nodes 2 367 051 (before the merge: 1 531 589 unknowns).  The instrument: the
 / 584 MB in both measurements (1.37 %, past a third of the 3 % line; the same import code read 576-585 MB over the six
 censuses L50-L56); the build's 552-553 every time.  The check unmet after the re-measure it prescribes; the memory line met
 far outside the base's spread -- Andreas: commit.
+
+## 2026-12-03 — 377. IR: the import's rest after BR -- the C's value cache, class table and one-word node slots; the banks built from the C's node ids; the bank builders batched; every byte the same
+
+**Why**  After BR (c958888b) ibmpg6t's import took 10.7 s; Andreas: "Do what is left".  Plan 261 L57 measured it
+before the lines (one pinned core; p261/l57): the read 3.48 s (the C 2.98: its node table's probes 23 %, `strtod`
+and its bignum helpers ~15 % over ~10 M values of ~1 000 distinct texts, `strchr` / `strlen` ~11 %), `merge` 0.85,
+the build 6.15 -- `bank_taken` 1.77 (a generator per node reference, 7.9 M), `_add_banks` 4.25 (its first-come loop
+and index lists 1.66, `add_bank` 2.59: `_held_node` and `append_node` per node, 3.2 M).  The lines (tc/plan_l57_ir.md)
+before the prototype: the 356 circuits the main tree's; the import saved >= 3 s (6t) and >= 1 s (3t) in both of a
+same-session pair, every byte of the census's runs, the memory lines.  The first prototype (the C's three, the bank
+builders by dict and map) took 6t 10.7 -> 7.9 s: the C as sized, but `_add_banks`' own time did not move -- it is the
+dict work over 7.9 M string references itself; so, before any census, the plan added the coded banks.
+
+**What.**  bulkread.c: each value word's answer kept by its text (`cached_number`: 4 096 slots of 32 bytes, eight
+probes; `number_of` a function of the bytes alone); the characters' classes by one 256-entry table (`CLASS`: the
+blanks, `_items`' separators, the characters it reads apart, those the file is declined on -- no `strchr`); a node
+slot one word, the name's hash's high half beside the id (a probe reads one word, the name compared only where the
+halves agree; the index the half's low bits, so a rehash reads the slots alone).  THE CODED BANKS: the glue holds the
+C's takes as its node ids (`_Take.cid` by kind, the names by id `cnames`) instead of making a name list per
+reference; a Python take of a kind (`_Take.__call__`) or a bankable record of it (`bank_taken`) first turns the held
+ids of that kind into names (`_Take.materialize`), so the order is kept; a kind whose every element the C took is
+banked from the ids (`_Importer.bank_coded`, `_Take.coded`): each id's mapped node (`node_map`: `merged`, then '0'
+the ground) a dense key -- `dict.fromkeys` over the 2.4 M ids' nodes, once -- the bank's nodes in the order they
+first come in `a` then `b` by a stable sort of the keys, the codes by indexing.  `bank_taken`'s names through the
+same map (`map(tr.get, part, part)`); a pulse's zero edges filled by numpy, 65 536 rows at a time (`pulses_taken`:
+`tr or tstep` is truthiness -- 0.0 and -0.0 replaced, a NaN kept, `.tran` read only for a zero).  `_add_banks`: the
+nodes by `dict.fromkeys` over `chain(a, b)`, the codes by `dict(zip(...))` and `map`.  `add_bank`: `_held_nodes` and
+`Circuit.append_nodes` (the same list, set and `nodenames` writes in order; per node where a subclass has its own
+`append_node`).  Not here: `merge` (its dict's order is the unions' order; 0.84 s), the
+coded keys' dict passes (~0.9 s; a sort-free first-occurrence variant measured 0.12 s less, not taken).
+
+**Tests.**  test_bulkread_c 61 (the 50 of BR, the reader's state compared after `materialize`): `import_netlist` the
+same circuit with the C on and off where a Python take (a value past 300 characters) or a bankable record (`r=`,
+`c=`, `{2p}`, a pulse with an expression) of each kind comes among the C's takes at a place in the file -- that kind
+as names, the others coded; the title test reads the held ids; `add_bank`'s batched nodes against a node at a time (a
+held name, a `Node` given, a global, a held global's name, a new one, a name twice, the ground: the objects, list,
+set and `nodenames`); `pulses_taken` against the loop it replaced in chunks of 1, 3 and 65 536 rows (0.0, -0.0, NaN);
+`_add_banks`' nodes and codes against the loop it replaced; `node_map` against `merged.get` then `gnd`.  Bitten,
+each alone: 20 of 20 caught (the cache by length alone, its verdict, `$`, a quote and a comma in the table, the
+rehash by the id half, a slot without its hash half, the glue's held ids, the Python take and a record not after the
+C, `b` before `a` in the coded order and in `_add_banks`, a key's last occurrence, a key's last place, the ground
+unmapped, `tstop` for `tstep`, a DC current short, the coded bank for a mixed kind, `nodenames` only for a new node, a
+held global taken; an equivalent mutant -- the keys' sort reversed, the first occurrence the same -- replaced).  The
+pinned pair the bulk take and its C reader re-recorded (both sides moved).  The suite 7 186 passed, 10 skipped, 3
+xfailed (BR's 7 175 and the 11 new).
+
+**Measured** (plan L57, 2026-12-03; p261/l57; B = c958888b, V = the build).
+
+The circuits (l56/cdig2.py): 356 of 356 digests the main tree's with the C on and with it off (the main tree's the
+same as 5c66a8b8's); the C read 33 files.
+
+The census pairs (pinned 0-15, 13 GB scope, quiet-gated, perf stat; no suspend, no OOM, no error; 3t B V V B, 6t V
+B B V): **the import 3t 4.0 / 3.9 -> 2.1 / 2.1 s (saved 1.9 / 1.8 s, line 1), 6t 10.0 / 10.5 -> 5.9 / 5.9 s (saved
+4.1 / 4.6 s, line 3)**; every run's digests, steps, factorizations, kept hits and fallbacks the census's; the
+import's peak 3t 552 -> 470 MB (-14.9 %), 6t 1016 -> 887 / 886 MB (-12.7 / -12.8 %) -- the names a reference no
+longer held -- the DC's within +0.19 %, the run's within +0.13 %; the transient and the DC unchanged within the runs'
+spread.  On one pinned core before the census: 6t 10.7 -> 6.0 s (the C 2.98 -> 1.46 s, the build 6.15 -> 3.21 s).
+With BR: ibmpg6t's import 19.7 -> 5.9 s, ibmpg3t's 7.3 -> 2.1 s.

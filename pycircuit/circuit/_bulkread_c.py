@@ -11,9 +11,12 @@ where it holds anything the C does not read exactly as the Python does
 (bulkread.c's note): then the Python reads it as before.  Else `read`
 returns the file's `*COMP` candidates (the lines `_COMP` could match: the
 scan's) and the lines the C hands back, as `_numbered_lines` yields them;
-between two, the C's takes are put in the take as `_Take.__call__` puts
-its own -- the nodes' names (interned in C, each made a `str` once), the
-values, the counts `mark()` reads, the names' hashes.  A line handed back
+between two, the C's takes are put in the take -- the values, the counts
+`mark()` reads, the names' hashes as `_Take.__call__` puts its own; the
+nodes as the C's ids (`_Take.cid`, by kind, the names by id `cnames`: each
+made a `str` once), turned into names where a Python take or a record of
+their kind follows them (`_Take.materialize`), else the bank built from
+the ids (`_Take.coded`); a 0 V source's nodes as names (the merge's).  A line handed back
 is offered to the take by the loop, as before: the take's own forms are
 the C's and more (a value past 300 characters).
 
@@ -102,6 +105,7 @@ def read(take, path, title=True):
         return None
     _paths.COUNTS['bulkread_c:opened'] += 1
     take.hash_name = name_hash
+    take.cnames, take.cid = [], ([], [], [])
     return r.stars(), r.lines(os.path.dirname(os.path.abspath(path)))
 
 
@@ -152,9 +156,9 @@ class _Reader:
 
     def _lines(self, here):
         s, take, pc = self.s, self.take, _paths.COUNTS
-        names = []                              # the C's nodes by id
+        names = take.cnames                     # the C's nodes by id
         get = names.__getitem__
-        a, b, value, count = take.a, take.b, take.value, take._count
+        cid, value, count = take.cid, take.value, take._count
         BR_LINE, BR_FULL, BR_EOF, BR_RUN = (_CODES[k] for k in ('BR_LINE', 'BR_FULL', 'BR_EOF',
                                                                  'BR_RUN'))
         while True:
@@ -167,8 +171,7 @@ class _Reader:
                     (self.ra, self.rb, self.rv, s.nr, 1), (self.ca, self.cb, self.cv, s.nc, 1),
                     (self.ia, self.ib, self.iv, s.ni, 7))):
                 if n:
-                    a[k].extend(map(get, na[:n].tolist()))
-                    b[k].extend(map(get, nb[:n].tolist()))
+                    cid[k].append((na[:n].copy(), nb[:n].copy()))
                     value[k].frombytes(nv[:width * n].tobytes())
                     count[k] += n
             if s.ns:

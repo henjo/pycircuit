@@ -112,6 +112,21 @@ def _held_node(have, nd):
     return Node(s)
 
 
+def _held_nodes(have, nds):
+    """`_held_node(have, nd)` of each of `nds`, in order, in one call (a
+    bank's million nodes: `add_bank`)."""
+    out = []
+    put, get = out.append, have.get
+    for nd in nds:
+        if isinstance(nd, Node):
+            put(nd)
+            continue
+        s = str(nd)
+        held = get(s)
+        put(held if held is not None and held.name == s and not held.isglobal else Node(s))
+    return out
+
+
 class Branch():
     """A branch connects two nodes.
     
@@ -454,6 +469,28 @@ class Circuit():
             kept[2].add(node.name)
             self._node_names = (nodes, len(nodes), kept[2])
         self.nodenames[node.name] = node
+
+    def append_nodes(self, objs):
+        """`append_node` of each node of `objs`, in order, in one call (a
+        bank's million nodes: `add_bank`) -- the same list, set and
+        `nodenames` writes; per node where a subclass has its own
+        `append_node`."""
+        if type(self).append_node is not Circuit.append_node:
+            for node in objs:
+                self.append_node(node)
+            return
+        nodes = self.nodes
+        kept = self.__dict__.get('_node_names')
+        if kept is None or kept[0] is not nodes or kept[1] != len(nodes):
+            kept = (nodes, len(nodes), {n.name for n in nodes if isinstance(n, Node)})
+        names, nodenames = kept[2], self.nodenames
+        for node in objs:
+            name = node.name
+            if name not in names:
+                nodes.append(node)
+                names.add(name)
+            nodenames[name] = node
+        self._node_names = (nodes, len(nodes), names)
 
     def _nodes_edited(self):
         """A node of the list replaced by another, its length the same:
@@ -1374,11 +1411,9 @@ class SubCircuit(Circuit):
         ## ONE NODE OBJECT A NAME (`_held_node`): a name the circuit holds
         ## takes its own Node -- a Node made per name per bank was a copy in
         ## each bank after the first (ibmpg5t: 1.18 M copies, 118 MB)
-        have = self.nodenames
-        objs = [nd if isinstance(nd, Node) else _held_node(have, nd) for nd in nodes]
+        objs = _held_nodes(self.nodenames, nodes)
         bank = _bulk.Bank(name, kind, objs, a, b, value, wave)
-        for nd in objs:
-            self.append_node(nd)
+        self.append_nodes(objs)
         self._banks = list(_bulk.banks(self)) + [bank]
         self._nodemap_dirty = True
         self._restructured()

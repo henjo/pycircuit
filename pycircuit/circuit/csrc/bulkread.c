@@ -27,7 +27,9 @@
    `(`, `)` and `,` -- a number before `pulse` dropped, then `pulse` and
    seven numbers.  No `.` in the name or a node.  Each node interned (an
    id; its name handed over once), each name's FNV-1a hash (`name_hash`;
-   `_bulkread_c.name_hash` the same). */
+   `_bulkread_c.name_hash` the same); each value word's answer kept by its
+   text (`cached_number`: a grid writes a few hundred values millions of
+   times). */
 #define _GNU_SOURCE
 #include <stdint.h>
 #include <stddef.h>
@@ -46,8 +48,31 @@ static const char *const FACTOR[] = {"1e+06", "2.54e-05", "1e+12", "1e+09", "100
                                      "1e-06", "1e-09", "1e-12", "1e-15", "1e-18"};
 enum { NSUFFIX = 11, KILO = 4, NUMBER_MAX = 300 };
 
+/* a byte's classes: a blank (CB), a separator of `_items`' plain split
+   (CS: `( ) ,`), one `_items` reads apart (CA: `= { } ' "`), one the file
+   is declined on (CX: >= 0x80, a control character but the tab, `;`, `$`) */
+enum { CB = 1, CS = 2, CA = 4, CX = 8 };
+static const unsigned char CLASS[256] = {
+    8, 8, 8, 8, 8, 8, 8, 8, 8, 1, 8, 8, 8, 8, 8, 8,
+    8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8,
+    1, 0, 4, 0, 8, 0, 0, 4, 2, 2, 0, 0, 2, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8, 0, 4, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 0, 4, 0, 0,
+    8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8,
+    8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8,
+    8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8,
+    8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8,
+    8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8,
+    8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8,
+    8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8,
+    8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8
+};
+
 static int is_digit(char c) { return c >= '0' && c <= '9'; }
-static int is_blank(char c) { return c == ' ' || c == '\t'; }
+static int is_blank(char c) { return CLASS[(unsigned char) c] & CB; }
 static char lower(char c) { return (char) (c >= 'A' && c <= 'Z' ? c + 32 : c); }
 
 /* a decimal text's double, correctly rounded as Python's `float` reads it:
@@ -207,11 +232,9 @@ static long precheck(bulkread_t *s, bulkread_own_t *o)
         long tn = n;
         lineno++;
         if (n > s->hbcap) return BR_WHY_LONG;
-        for (i = 0; i < n; i++) {
-            unsigned char c = (unsigned char) line[i];
-            if (c >= 0x80 || (c < 0x20 && c != '\t')) return BR_WHY_BYTE;
-            if (c == ';' || c == '$') return BR_WHY_COMMENT;
-        }
+        for (i = 0; i < n; i++)
+            if (CLASS[(unsigned char) line[i]] & CX)
+                return line[i] == ';' || line[i] == '$' ? BR_WHY_COMMENT : BR_WHY_BYTE;
         if (comp_candidate(line, n)) {
             if (s->nst >= s->cap || used + n > 4 * s->hbcap) return BR_WHY_STARS;
             memcpy(s->stbuf + used, line, (size_t) n);
@@ -235,10 +258,7 @@ static int grow(bulkread_own_t *o, long need)
     long i;
     if (o->nnode >= o->ncap) {
         long nc = 2 * o->ncap;
-        uint64_t *hv = realloc(o->hv, (size_t) nc * sizeof *hv);
         int64_t *off, *len;
-        if (!hv) return 0;
-        o->hv = hv;
         if (!(off = realloc(o->off, (size_t) nc * sizeof *off))) return 0;
         o->off = off;
         if (!(len = realloc(o->len, (size_t) nc * sizeof *len))) return 0;
@@ -254,12 +274,14 @@ static int grow(bulkread_own_t *o, long need)
     }
     if (2 * (o->nnode + 1) > o->tcap) {
         long nt = 2 * o->tcap;
-        int64_t *sl = calloc((size_t) nt, sizeof *sl);
+        uint64_t *sl = calloc((size_t) nt, sizeof *sl);
         if (!sl) return 0;
-        for (i = 0; i < o->nnode; i++) {
-            long j = (long) (o->hv[i] & (uint64_t) (nt - 1));
+        for (i = 0; i < o->tcap; i++) {
+            long j;
+            if (!o->slot[i]) continue;
+            j = (long) ((o->slot[i] >> 32) & (uint64_t) (nt - 1));
             while (sl[j]) j = (j + 1) & (nt - 1);
-            sl[j] = i + 1;
+            sl[j] = o->slot[i];
         }
         free(o->slot);
         o->slot = sl;
@@ -269,18 +291,22 @@ static int grow(bulkread_own_t *o, long need)
 }
 
 /* the node `p` (n bytes, lower case)'s id -- a new one interned and its
-   name put in the run's `nbuf` -- or -1 (no memory) */
+   name put in the run's `nbuf` -- or -1 (no memory).  A slot is one word:
+   the name's hash's high half, its id + 1 in the low half; the slot's
+   index that half's low bits, so a probe reads one word and the name is
+   compared only where the halves agree. */
 static long node_id(bulkread_t *s, bulkread_own_t *o, const char *p, long n)
 {
-    uint64_t h = (uint64_t) name_hash(p, n);
+    uint64_t hi = (uint64_t) name_hash(p, n) & 0xffffffff00000000ULL, e;
     long i, id;
     if ((o->nnode >= o->ncap || o->alen + n > o->acap || 2 * (o->nnode + 1) > o->tcap)
         && !grow(o, n))
         return -1;
-    i = (long) (h & (uint64_t) (o->tcap - 1));
-    while (o->slot[i]) {
-        id = (long) o->slot[i] - 1;
-        if (o->hv[id] == h && o->len[id] == n && memcmp(o->arena + o->off[id], p, (size_t) n) == 0)
+    i = (long) ((hi >> 32) & (uint64_t) (o->tcap - 1));
+    while ((e = o->slot[i])) {
+        id = (long) (e & 0xffffffffULL) - 1;
+        if ((e & 0xffffffff00000000ULL) == hi && o->len[id] == n
+            && memcmp(o->arena + o->off[id], p, (size_t) n) == 0)
             return id;
         i = (i + 1) & (o->tcap - 1);
     }
@@ -288,9 +314,8 @@ static long node_id(bulkread_t *s, bulkread_own_t *o, const char *p, long n)
     memcpy(o->arena + o->alen, p, (size_t) n);
     o->off[id] = o->alen;
     o->len[id] = n;
-    o->hv[id] = h;
     o->alen += n;
-    o->slot[i] = id + 1;
+    o->slot[i] = hi | (uint64_t) (id + 1);
     memcpy(s->nbuf + s->nbytes, p, (size_t) n);
     s->nbuf[s->nbytes + n] = ' ';
     s->nbytes += n + 1;
@@ -304,14 +329,13 @@ static long node_id(bulkread_t *s, bulkread_own_t *o, const char *p, long n)
 static long words(const char *t, long n, int sep, const char **w, long *wl, long max)
 {
     long i = 0, k = 0;
+    unsigned char stop = (unsigned char) (CB | (sep ? CS : 0));
     while (i < n) {
         long j;
-        while (i < n && (is_blank(t[i]) || (sep && (t[i] == '(' || t[i] == ')' || t[i] == ','))))
-            i++;
+        while (i < n && (CLASS[(unsigned char) t[i]] & stop)) i++;
         if (i >= n) break;
         j = i;
-        while (j < n && !(is_blank(t[j]) || (sep && (t[j] == '(' || t[j] == ')' || t[j] == ','))))
-            j++;
+        while (j < n && !(CLASS[(unsigned char) t[j]] & stop)) j++;
         if (k == max) return max + 1;
         w[k] = t + i;
         wl[k++] = j - i;
@@ -320,12 +344,35 @@ static long words(const char *t, long n, int sep, const char **w, long *wl, long
     return k;
 }
 
-/* `t` holds one of `set`'s characters: 1 */
-static int holds_any(const char *t, long n, const char *set)
+/* `t` holds a character of one of the classes `mask`: 1 */
+static int holds_class(const char *t, long n, unsigned char mask)
 {
     long i;
-    for (i = 0; i < n; i++) if (strchr(set, t[i])) return 1;
+    for (i = 0; i < n; i++) if (CLASS[(unsigned char) t[i]] & mask) return 1;
     return 0;
+}
+
+/* `number_of` of the word `w` (n bytes) through the value cache (its
+   answer a function of the word's bytes alone: kept by the text, up to
+   BR_VC_TEXT bytes, eight probes) */
+static int cached_number(bulkread_own_t *o, const char *w, long n, double *v)
+{
+    long i, k;
+    if (n > BR_VC_TEXT) return number_of(w, n, v);
+    i = (long) ((uint64_t) name_hash(w, n) & (BR_VC_SLOTS - 1));
+    for (k = 0; k < 8; k++, i = (i + 1) & (BR_VC_SLOTS - 1)) {
+        char *at = o->vtext + i * BR_VC_TEXT;
+        if (!o->vlen[i]) {
+            o->vok[i] = number_of(w, n, &o->vval[i]);
+            memcpy(at, w, (size_t) n);
+            o->vlen[i] = n;
+        } else if (o->vlen[i] != n || memcmp(at, w, (size_t) n) != 0) {
+            continue;
+        }
+        *v = o->vval[i];
+        return (int) o->vok[i];
+    }
+    return number_of(w, n, v);
 }
 
 /* `low` (n bytes) holds `pulse`: 1 */
@@ -340,21 +387,23 @@ static int has_pulse(const char *low, long n)
 static int is_pulse(const char *w, long n) { return n == 5 && memcmp(w, "pulse", 5) == 0; }
 
 /* the line's words and values for its kind (0 R, 1 C, 2 I, 3 V) from
-   `low`, its lower-case text: 1, or 0 not one of `_Take`'s forms */
-static int read_form(int kind, const char *low, long n, const char **w, long *wl, double *v)
+   `low`, its lower-case text (`o`: the value cache): 1, or 0 not one of
+   `_Take`'s forms */
+static int read_form(bulkread_own_t *o, int kind, const char *low, long n, const char **w, long *wl,
+                     double *v)
 {
     long nw, k, first = 3;
     if (kind == 2) {
-        if (!has_pulse(low, n) || holds_any(low, n, "={}'\"")) return 0;
+        if (!has_pulse(low, n) || holds_class(low, n, CA)) return 0;
         nw = words(low, n, 1, w, wl, 12);
         if (nw < 4 || nw > 12) return 0;
-        if (!is_pulse(w[3], wl[3]) && number_of(w[3], wl[3], &v[0])) first = 4;
+        if (!is_pulse(w[3], wl[3]) && cached_number(o, w[3], wl[3], &v[0])) first = 4;
         if (nw - first != 8 || !is_pulse(w[first], wl[first])) return 0;
         for (k = 0; k < 7; k++)
-            if (!number_of(w[first + 1 + k], wl[first + 1 + k], &v[k])) return 0;
+            if (!cached_number(o, w[first + 1 + k], wl[first + 1 + k], &v[k])) return 0;
     } else {
-        if (holds_any(low, n, "(),={}'\"")) return 0;
-        if (words(low, n, 0, w, wl, 4) != 4 || !number_of(w[3], wl[3], &v[0])) return 0;
+        if (holds_class(low, n, CS | CA)) return 0;
+        if (words(low, n, 0, w, wl, 4) != 4 || !cached_number(o, w[3], wl[3], &v[0])) return 0;
         if ((kind == 0 && v[0] == 0.0) || (kind == 3 && v[0] != 0.0)) return 0;
     }
     for (k = 0; k < 3; k++) if (memchr(w[k], '.', (size_t) wl[k])) return 0;
@@ -373,7 +422,7 @@ static int take(bulkread_t *s, bulkread_own_t *o, const char *t, long n, char *l
     int kind = head == 'r' ? 0 : head == 'c' ? 1 : head == 'i' ? 2 : (head == 'v' && s->shorts) ? 3 : -1;
     if (kind < 0) return 0;
     for (k = 0; k < n; k++) low[k] = lower(t[k]);
-    if (!read_form(kind, low, n, w, wl, v)) return 0;
+    if (!read_form(o, kind, low, n, w, wl, v)) return 0;
     if ((a = node_id(s, o, w[1], wl[1])) < 0 || (b = node_id(s, o, w[2], wl[2])) < 0) return -1;
     s->nh[s->nn++] = name_hash(w[0], wl[0]);
     if (kind == 0) {
@@ -399,10 +448,13 @@ static void own_free(bulkread_t *s)
     if (o->fh) fclose((FILE *) o->fh);
     free(o->buf);
     free(o->slot);
-    free(o->hv);
     free(o->off);
     free(o->len);
     free(o->arena);
+    free(o->vtext);
+    free(o->vlen);
+    free(o->vval);
+    free(o->vok);
     free(o);
     s->own = NULL;
 }
@@ -421,12 +473,16 @@ static long open_file(bulkread_t *s)
     o->acap = 1 << 20;
     o->buf = malloc(BR_BUF + BR_LINE_MAX);
     o->slot = calloc((size_t) o->tcap, sizeof *o->slot);
-    o->hv = malloc((size_t) o->ncap * sizeof *o->hv);
     o->off = malloc((size_t) o->ncap * sizeof *o->off);
     o->len = malloc((size_t) o->ncap * sizeof *o->len);
     o->arena = malloc((size_t) o->acap);
+    o->vtext = malloc((size_t) BR_VC_SLOTS * BR_VC_TEXT);
+    o->vlen = calloc(BR_VC_SLOTS, sizeof *o->vlen);
+    o->vval = calloc(BR_VC_SLOTS, sizeof *o->vval);
+    o->vok = calloc(BR_VC_SLOTS, sizeof *o->vok);
     o->fh = fopen(s->path, "rb");
-    if (!o->buf || !o->slot || !o->hv || !o->off || !o->len || !o->arena || !o->fh) {
+    if (!o->buf || !o->slot || !o->off || !o->len || !o->arena || !o->vtext || !o->vlen || !o->vval
+        || !o->vok || !o->fh) {
         own_free(s);
         return BR_FAIL;
     }

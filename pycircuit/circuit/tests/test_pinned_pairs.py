@@ -1304,7 +1304,7 @@ RECORD = {
     'the stage loop and its C': ('91d50c728a8a', '9b3929dd0dad'),
     'the transform loop and its C': ('231bcba1babb', '0939c03b1206'),
     'the pulse and its arrays': ('7bdf4ed87d73', '21f3cc79de17'),
-    'the bulk take and its C reader': ('441a705e407d', 'd204346048c5'),
+    'the bulk take and its C reader': ('7a1e28bca050', 'd27cb50bd65d'),
 }
 
 #: The generated methods a batch and the walk tell from their doubles by

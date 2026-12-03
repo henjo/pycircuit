@@ -17,14 +17,18 @@ typedef struct {
     char *buf;              /* BR_BUF + BR_LINE_MAX: the bytes read */
     long blen, bpos;        /* the bytes held, the next line's start */
     long eof;               /* 1: the file read to its end */
-    int64_t *slot;          /* tcap: a node's id + 1 by its hash's slot, 0 empty */
+    uint64_t *slot;         /* tcap: a node's name's hash's high half and its id + 1
+                               (the low half), at that half's low bits; 0 empty */
     long tcap;              /* the table's slots, a power of two */
-    uint64_t *hv;           /* ncap: each node's name's hash */
     int64_t *off;           /* ncap: its name's offset in `arena` */
     int64_t *len;           /* ncap: its name's length */
     long nnode, ncap;       /* the nodes, the arrays' capacity */
     char *arena;            /* acap: the nodes' names back to back */
     long alen, acap;        /* the arena's bytes, its capacity */
+    char *vtext;            /* BR_VC_SLOTS x BR_VC_TEXT: a value word's text, by its hash */
+    int64_t *vlen;          /* BR_VC_SLOTS: its length, 0 an empty slot */
+    double *vval;           /* BR_VC_SLOTS: `number_of`'s value of it */
+    int64_t *vok;           /* BR_VC_SLOTS: `number_of`'s answer, 1 a number */
 } bulkread_own_t;
 
 typedef struct {
@@ -90,5 +94,6 @@ enum br_why {
     BR_WHY_NONE = 0, BR_WHY_BYTE = 1, BR_WHY_COMMENT = 2, BR_WHY_CONT = 3,
     BR_WHY_DIRECTIVE = 4, BR_WHY_LONG = 5, BR_WHY_STARS = 6
 };
-/* the reader's buffer: its bytes read at a time, a line's at most */
-enum br_sizes { BR_BUF = 1048576, BR_LINE_MAX = 65536 };
+/* the reader's buffer: its bytes read at a time, a line's at most; the
+   value cache's slots and a text's bytes at most */
+enum br_sizes { BR_BUF = 1048576, BR_LINE_MAX = 65536, BR_VC_SLOTS = 4096, BR_VC_TEXT = 32 };

@@ -12,7 +12,7 @@ import re
 import numpy as np
 import pytest
 
-from pycircuit.circuit import _bulkread_c, _paths, spice_import
+from pycircuit.circuit import _bulk, _bulkread_c, _paths, spice_import
 from pycircuit.utilities import spicecard, spicenetlist
 
 pytestmark = pytest.mark.skipif(_bulkread_c.driver() is None, reason='the bulkread unit did not build')
@@ -43,6 +43,9 @@ def _read(path, shorts, on, monkeypatch):
     except Exception as e:      # noqa: BLE001 -- a refusal is an outcome to compare
         return ('raise', type(e).__name__, str(e)), {k: v for k, v in _paths.COUNTS.items()
                                                        if k.startswith('bulkread_c:')}
+    if take.cid is not None:
+        for k in range(3):
+            take.materialize(k)     # (the C's held ids as the names they are)
     state = (take.a, take.b, [v.tobytes() for v in take.value], take.names.tobytes(),
              take.short_names.tobytes(), take.sa, take.sb, take._count, take.zero_edges, _net(net))
     return state, {k: v for k, v in _paths.COUNTS.items() if k.startswith('bulkread_c:')}
@@ -220,6 +223,8 @@ def test_the_title_is_not_read_and_nothing_after_end(tmp_path, monkeypatch):
     monkeypatch.setattr(_bulkread_c, 'ENABLED', True)
     take = spice_import._Take(shorts=True)
     spicenetlist.read(str(path), take)
+    assert len(take.cid[0]) == 1 and not take.a[0]      # (held as the C's ids)
+    take.materialize(0)
     assert take.a[0] == ['a'] and not take.sa and reach['bulkread_c:lines'] == 1
 
 
@@ -318,12 +323,17 @@ def _imported(path, **kw):
 
 
 @pytest.mark.parametrize('extra', [
-    [], ['r1 q r 5', 'r1 s t 6'], ['v3 q r 0', 'v3 q 0 1'], ['.print tran i(vs1)'], ['r1 q r 5', 'r1 q r ' + '1' * 301]])
+    [], ['r1 q r 5', 'r1 s t 6'], ['v3 q r 0', 'v3 q 0 1'], ['.print tran i(vs1)'], ['r1 q r 5', 'r1 q r ' + '1' * 301],
+    ['@200 rlong q r ' + '1' * 301], ['@100 rz q r r=10'], ['@50 cz q 0 c=1p', '@300 cy r 0 {2p}'],
+    ['@10 iz q 0 pulse(0 {1m} 0 10p 10p 1n 2n)'], ['@150 rlong q r ' + '2' * 301, '@250 rz s t r=5', 'cz q 0 c=1p']])
 def test_import_netlist_makes_the_same_circuit(tmp_path, monkeypatch, extra):
     """A grid with the C on and off: the same elements, banks, merges and
     report -- with a name read twice (C and C, C and record, C and the
     Python's take), and a `.print` of a 0 V source the C took: both fall
-    back to the record path alike."""
+    back to the record path alike; a kind's bank from the C's ids alone
+    (`_Take.coded`), or as names where a record of its kind or a Python
+    take (a value past 300 characters) comes among them, at its place
+    (`@n`: before the grid's n-th line)."""
     rng = random.Random(7)
     lines = ['v1 vdd 0 1.2', 'vs1 n5 n6 0']
     for k in range(400):
@@ -331,7 +341,10 @@ def test_import_netlist_makes_the_same_circuit(tmp_path, monkeypatch, extra):
         lines.append(rng.choice([f'r{k} {a} {b} {1 + k % 7}', f'c{k} {a} 0 {k % 5}p', f'v{k} {a} {b} 0',
                                  f'i{k} {a} 0 pulse(0 1m {k}p 10p 10p 1n 2n)', f'i{k} {a} 0 pulse(0 1m 0 0 0 0 0)',
                                  f'l{k} {a} {b} 1n', f'v{k} {a} 0 {k % 3}']))
-    path = _netlist(tmp_path, lines + extra + ['.tran 1p 1n'])
+    for x in sorted((x for x in extra if x.startswith('@')), key=lambda x: -int(x[1:].split()[0])):
+        at, line = x[1:].split(' ', 1)
+        lines.insert(int(at), line)
+    path = _netlist(tmp_path, lines + [x for x in extra if not x.startswith('@')] + ['.tran 1p 1n'])
     for kw in ({'bulk': True, 'strict': False}, {'bulk': True, 'strict': False, 'merge_shorts': True}):
         monkeypatch.setattr(_bulkread_c, 'ENABLED', True)
         _paths.COUNTS.clear()
@@ -339,3 +352,104 @@ def test_import_netlist_makes_the_same_circuit(tmp_path, monkeypatch, extra):
         assert _paths.COUNTS['bulkread_c:opened'] >= 1
         monkeypatch.setattr(_bulkread_c, 'ENABLED', False)
         assert on == _imported(path, **kw), kw
+
+
+def _old_add_bank_nodes(cir, nodes):
+    """`add_bank`'s nodes as it made them before `_held_nodes` / `append_nodes`: a node at a time."""
+    from pycircuit.circuit.circuit import Node, _held_node
+    have = cir.nodenames
+    objs = [nd if isinstance(nd, Node) else _held_node(have, nd) for nd in nodes]
+    for nd in objs:
+        cir.append_node(nd)
+    return objs
+
+
+def test_add_bank_s_nodes_are_the_per_node_ones():
+    """`add_bank`'s batched nodes (`_held_nodes`, `append_nodes`): the same
+    objects, list, set and `nodenames` as a node at a time -- a held name, a
+    `Node` given, a global name, a new one, a name twice, the ground."""
+    from pycircuit.circuit import elements
+    from pycircuit.circuit.circuit import Node, SubCircuit, gnd
+
+    def made(batched):
+        cir = SubCircuit()
+        cir['r0'] = elements.R('a', Node('b'), r=1.0)
+        cir['r1'] = elements.R('g!', gnd, r=1.0)
+        nodes = ['a', 'b', 'c', Node('d'), 'g!', gnd, 'e', 'c', Node('a'), 'g']
+        if batched:
+            bank = cir.add_bank('bank:R', 'R', nodes, [0, 2, 4], [1, 3, 5], [1.0, 2.0, 3.0])
+            objs = bank.nodes
+        else:
+            objs = _old_add_bank_nodes(cir, nodes)
+        return cir, objs
+
+    (c1, o1), (c0, o0) = made(True), made(False)
+    assert [repr(x) for x in o1] == [repr(x) for x in o0]
+    assert [x is c1.nodenames.get(x.name) for x in o1] == [x is c0.nodenames.get(x.name) for x in o0]
+    assert [repr(n) for n in c1.nodes] == [repr(n) for n in c0.nodes]
+    assert sorted(c1.nodenames) == sorted(c0.nodenames)
+    assert c1._node_names[2] == c0._node_names[2] and c1._node_names[1] == len(c1.nodes)
+
+
+@pytest.mark.parametrize('rows', [1, 3, 65536])
+def test_the_pulses_zero_edges_are_tran_s(rows, monkeypatch):
+    """`_Importer.pulses_taken` against the loop it replaced (`tr or tstep`
+    per pulse): 0.0 and -0.0 edges `.tran`'s, a NaN and every other value
+    kept, the DC current +0.0 -- in chunks of any size."""
+    from array import array
+    rng = np.random.default_rng(57)
+    w = rng.choice([0.0, -0.0, 1e-12, 2.5, np.nan, -1.0], size=(40, 7))
+    imp = spice_import._Importer.__new__(spice_import._Importer)
+    imp.take = spice_import._Take()
+    imp.take.value[2].frombytes(w.tobytes())
+    imp.out = type('Out', (), {'tran': {'tstep': 1e-11, 'tstop': 3e-9}})()
+    monkeypatch.setattr(spice_import._Importer, 'PULSE_ROWS', rows)
+    g = ([], [], array('d'), array('d'))
+    imp.pulses_taken(g, 3, 37)
+    want2, want3 = array('d'), array('d')
+    tran = imp.out.tran
+    for e in range(3, 37):
+        v1, v2, td, tr, tf, pw, per = imp.take.value[2][7 * e:7 * e + 7]
+        want2.append(0.0)
+        want3.extend((v1, v2, td, tr or tran['tstep'], tf or tran['tstep'], pw or tran['tstop'],
+                      per or tran['tstop']))
+    assert g[2].tobytes() == want2.tobytes() and g[3].tobytes() == want3.tobytes()
+
+
+def test_the_banks_nodes_and_codes_are_the_loop_s():
+    """`_add_banks`' nodes in first-come order over `a` then `b` and their
+    codes (`dict.fromkeys`, `zip`, `map`) against the loop they replaced --
+    strings, the ground's `Node`, a name only in `b`."""
+    from array import array
+
+    from pycircuit.circuit.circuit import SubCircuit, gnd
+    rng = random.Random(57)
+    pool = [f'n{i}' for i in range(30)] + [gnd]
+    a, b = [rng.choice(pool) for _ in range(200)], [rng.choice(pool) for _ in range(199)] + ['only_b']
+    cir = SubCircuit()
+    spice_import._add_banks(cir, {'R': (a, b, array('d', [1.0] * 200), array('d'))})
+    code, nodes = {}, []
+    for nd in a + b:
+        if nd not in code:
+            code[nd] = len(nodes)
+            nodes.append(nd)
+    (bank,) = _bulk.banks(cir)
+    assert [str(n) for n in bank.nodes] == [str(n) for n in nodes]
+    assert bank.a.tolist() == [code[nd] for nd in a] and bank.b.tolist() == [code[nd] for nd in b]
+
+
+def test_the_node_map_is_merged_then_the_ground():
+    """`_Importer.node_map`'s `tr.get(x, x)` is `bank_taken`'s old map --
+    `merged.get(x, x)`, then `gnd` for '0' -- on merged names, names merged
+    into the ground, the ground itself and names not merged; and with no
+    merge."""
+    from pycircuit.circuit.circuit import gnd
+    for merged in ({'a': 'b', 'c': '0', 'd': 'b', 'e': 'e2'}, {}, None):
+        imp = spice_import._Importer.__new__(spice_import._Importer)
+        imp.out = type('Out', (), {'merged': merged})()
+        tr = imp.node_map()
+        assert imp.node_map() is tr                       # (made once)
+        for x in ('a', 'b', 'c', 'd', 'e', 'e2', '0', 'z', 'gnd'):
+            m = (merged or {}).get(x, x)
+            want = gnd if m == '0' else m
+            assert tr.get(x, x) is want or (tr.get(x, x) == want and isinstance(want, str)), (merged, x)

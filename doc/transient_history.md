@@ -6995,3 +6995,22 @@ before.  The imported circuit is the same byte for byte on all 356
 netlist variants the project imports.  The import: ibmpg6t 19.7 ->
 10.5 s, ibmpg3t 7.3 -> 4.0 s, its peak memory 4-5 % lower; the
 simulations identical.
+
+## IR: the import's rest after BR (2026-12-03)
+
+### `bulkread.c` (`cached_number`, `CLASS`, one-word node slots), `_Take.cid` / `materialize` / `coded`, `_Importer.bank_coded`, `node_map`, `pulses_taken`, `_add_banks`, `Circuit.append_nodes`, `_held_nodes`
+
+2026-12-03 (`doc/hdl_roadmap_260824.md`, 377).  After `## BR` the C
+reader took 3 of ibmpg6t's 10.7 s of import and Python the rest, turning
+millions of node names into the banks' node objects and index arrays a
+reference at a time.  The C now reads each distinct value text once and
+finds a node in one memory read; the C's takes stay integer node ids, and
+a bank whose elements all came from the C is built from those ids with
+array operations -- its nodes in the same first-come order, the same
+codes -- while a bank that also holds a record's element or a line the
+Python took turns the C's ids back into names at the right place and is
+built as before.  The remaining per-node steps were batched.  The
+imported circuit is the same byte for byte on all 356 netlist variants.
+The import: ibmpg6t 10.5 -> 5.9 s, ibmpg3t 4.0 -> 2.1 s (with `## BR`:
+19.7 -> 5.9 s and 7.3 -> 2.1 s), its peak memory 13-15 % lower; the
+simulations identical.
