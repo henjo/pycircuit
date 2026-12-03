@@ -40,6 +40,7 @@ import cffi
 import pytest
 
 from pycircuit.circuit import (
+    _bulkread_c,
     _cbuild,
     _dc_newton_c,
     _hdl_batch,
@@ -84,6 +85,7 @@ UNITS = [
     ('loop', _tran_loop_c.LOOP_CDEF),
     ('dcnewton', _dc_newton_c.DCNEWTON_CDEF),
     ('pcnrdc', _pcnr_c.PCNRDC_CDEF),
+    ('bulkread', _bulkread_c.BULKREAD_CDEF),
 ]
 
 #: the struct headers a unit's own header embeds: its cdef reads them first

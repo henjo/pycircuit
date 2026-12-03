@@ -6974,3 +6974,24 @@ ibmpg3t 179 -> 173 s, ibmpg6t 203 -> 195 s, the waveforms identical;
 the 27 gold decks' results identical and their time unchanged.  The
 four stages (`## VL`, `## VC`, `## VN` and this) took ibmpg6t's
 transient from 244 to about 195 s.
+
+## BR: the bulk import's plain lines read in C (2026-12-03)
+
+### `csrc/bulkread.c` (new), `_bulkread_c` (new), `_Take.read` and `hash_name`, `spicenetlist._read_file`
+
+2026-12-03 (`doc/hdl_roadmap_260824.md`, 376).  After `## IM` the import
+of ibmpg6t still took about 20 s, nearly all of it Python handling 4.8
+million lines one at a time, each already as cheap as Python makes it.
+The lines a power grid is made of -- a resistor, a capacitor, a zero-volt
+short, a pulse current source -- are now read in C from the netlist's
+top file: the C takes those forms exactly as the Python's bulk take
+takes them, each value read as `spicecard.number` reads it to the last
+bit, and hands every other line back to the Python reader at its place
+in the file, so the imported circuit is built from the same pieces in
+the same order.  A file holding anything the C does not read exactly as
+the Python does -- a non-ASCII byte, a `;` or `$` comment, a
+continuation, a subcircuit, an include -- is read by the Python as
+before.  The imported circuit is the same byte for byte on all 356
+netlist variants the project imports.  The import: ibmpg6t 19.7 ->
+10.5 s, ibmpg3t 7.3 -> 4.0 s, its peak memory 4-5 % lower; the
+simulations identical.

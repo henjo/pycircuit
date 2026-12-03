@@ -1234,6 +1234,28 @@ PAIRS = {
                  'pycircuit.circuit._bulk:pulse_next', 'pycircuit.circuit._bulk:source_entries',
                  'pycircuit.circuit._bulk:next_event', 'pycircuit.circuit._bulk:current_scale'],
     },
+    'the bulk take and its C reader': {
+        'why': '`_bulkread_c` takes the lines `_Take` takes -- a resistor\'s (not 0), a capacitor\'s, '
+               'a 0 V source\'s under `shorts`, a pulse current source\'s, no `.` in a name or a node -- '
+               'as `__call__`, `_plain`, `_short` and `_pulse` read them: the words as `str.split` and '
+               '`_items`\' plain split make them, a value as `spicecard.number` reads it (its regex\'s '
+               'form, whole digits an integer, the factor\'s `%g` text, the sign last); the file\'s '
+               'lines as `_numbered_lines` and `_strip_comments` make them (the title not read, blank '
+               'and `*` lines skipped); every other line handed back to `_read_file`\'s loop at its '
+               'place, the `*COMP` candidates for its scan; a file it would read otherwise declined',
+        'reference': ['pycircuit.circuit.spice_import:_Take.__call__',
+                      'pycircuit.circuit.spice_import:_Take._plain',
+                      'pycircuit.circuit.spice_import:_Take._short',
+                      'pycircuit.circuit.spice_import:_Take._pulse',
+                      'pycircuit.circuit.spice_import:_Take._value',
+                      'pycircuit.utilities.spicecard:number', 'pycircuit.utilities.spicecard:_scale',
+                      'pycircuit.utilities.spicecard:_literal', 'pycircuit.utilities.spicecard:_DIGITS',
+                      'pycircuit.utilities.spicecard:_numbered_lines',
+                      'pycircuit.utilities.spicecard:_strip_comments',
+                      'pycircuit.utilities.spicenetlist:_items', 'pycircuit.utilities.spicenetlist:_read_file'],
+        'twin': ['pycircuit.circuit._bulkread_c:BULKREAD_C', 'pycircuit.circuit._bulkread_c:read',
+                 'pycircuit.circuit._bulkread_c:_Reader', 'pycircuit.circuit._bulkread_c:name_hash'],
+    },
 }
 
 #: `pair name: (reference digest, twin digest)` -- re-made by running this
@@ -1282,6 +1304,7 @@ RECORD = {
     'the stage loop and its C': ('91d50c728a8a', '9b3929dd0dad'),
     'the transform loop and its C': ('231bcba1babb', '0939c03b1206'),
     'the pulse and its arrays': ('7bdf4ed87d73', '21f3cc79de17'),
+    'the bulk take and its C reader': ('441a705e407d', 'd204346048c5'),
 }
 
 #: The generated methods a batch and the walk tell from their doubles by

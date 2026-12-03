@@ -460,7 +460,8 @@ def import_netlist(path, dialect='xyce', strict=True, merge_shorts=False, mos_qp
     where the file `path` has `BULK_FROM` lines or more.  Under bulk a
     top-level line that is such an element on its own words alone is read
     straight into its bank, with no record (`_Take`; `Imported.bulk_read`
-    counts them), and with `merge_shorts` a plain 0 V source's line into
+    counts them; the top file's such lines read in C where it can,
+    `_bulkread_c`), and with `merge_shorts` a plain 0 V source's line into
     the merge -- the same circuit as reading every line as a record first;
     where that cannot be shown before building (an element name read
     twice, a pulse whose defaults need a `.tran` the netlist lacks, a 0 V
@@ -535,7 +536,10 @@ class _Take:
     ) , = { } ' "``), an expression, a parameter, r = 0, a '.' in a name or
     a node, any other form.  `mark()`: the lines of each bank's kind taken
     so far.  A value's text is read once (`_value`): a power grid writes a
-    few hundred values millions of times (ibmpg6t: 997 texts)."""
+    few hundred values millions of times (ibmpg6t: 997 texts).  `read`:
+    the top file's lines read in C (`_bulkread_c`) where it can, its takes
+    put here as these are; every name then hashed by the C's function
+    (`hash_name`: here and in `check`), else by `hash`."""
 
     _APART = re.compile(r'[(),={}\'"]')
 
@@ -550,12 +554,20 @@ class _Take:
         self.shorts = shorts
         self.sa, self.sb = [], []
         self.short_names = array('q')
+        self.hash_name = hash        # a name's hash (`_bulkread_c.read` sets its own)
 
     #: `_value` remembers at most this many texts
     NUMBERS_HELD = 1 << 16
 
     def mark(self):
         return tuple(self._count)
+
+    def read(self, path, title):
+        """The netlist's top file `path` read in C (`_bulkread_c.read`):
+        its `*COMP` candidates and the lines the C hands back, its takes
+        put here -- or None, the Python reads it."""
+        from pycircuit.circuit import _bulkread_c
+        return _bulkread_c.read(self, path, title)
 
     def _value(self, raw):
         """The value of the text `raw` (lower case) as `spicecard.number`
@@ -584,7 +596,7 @@ class _Take:
         self.a[k].append(self.interned.setdefault(n1, n1))
         self.b[k].append(self.interned.setdefault(n2, n2))
         self.value[k].extend(vals)
-        self.names.append(hash(name))
+        self.names.append(self.hash_name(name))
         self._count[k] += 1
         return True
 
@@ -618,8 +630,9 @@ class _Take:
             return False
         self.sa.append(self.interned.setdefault(n1, n1))
         self.sb.append(self.interned.setdefault(n2, n2))
-        self.names.append(hash(name))
-        self.short_names.append(hash(name))
+        h = self.hash_name(name)
+        self.names.append(h)
+        self.short_names.append(h)
         return True
 
     def _pulse(self, text):
@@ -653,13 +666,13 @@ class _Take:
         if self.zero_edges and tran is None:
             return "a pulse's defaults need a .tran, which this netlist lacks"
         if self.short_names and printed and not set(self.short_names).isdisjoint(
-                hash(n) for n in printed):
+                self.hash_name(n) for n in printed):
             return 'a 0 V source whose current a .print reads'
         h = np.sort(np.frombuffer(self.names, dtype=np.int64))
         if h.size > 1 and bool(np.any(h[1:] == h[:-1])):
             return 'an element name read twice'
         if h.size and names:
-            r = np.fromiter((hash(n) for n in names), np.int64, len(names))
+            r = np.fromiter((self.hash_name(n) for n in names), np.int64, len(names))
             if bool(np.any(h[np.searchsorted(h, r).clip(0, h.size - 1)] == r)):
                 return 'an element name read twice'
         return None

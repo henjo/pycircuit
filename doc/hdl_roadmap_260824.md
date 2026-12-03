@@ -18841,3 +18841,70 @@ The census pairs (3t B V V B, 6t V B B V): **the transient 3t 178.2 / 179.5 -> 1
 line 2), 6t 203.4 / 202.5 -> 198.1 / 191.9 s (saved 5.3 / 10.6 s, line 3.5)**; every run's digests, steps,
 factorizations, kept hits and fallbacks the census's; the peaks against the lower base run -1.0 .. +0.29 %; the
 loop's passes on the pool 7 774 a 3t run.
+
+## 2026-12-03 — 376. BR: the bulk import's plain lines read in C -- the resistors', capacitors', 0 V sources' and pulse sources' lines of a netlist's top file, every other line handed back to the reader at its place, every byte the same
+
+**Why**  Plan 261 L55 sized the import after IM (27a452c2): ibmpg6t's 19.3 s (3t 7.1 s) Python throughout --
+reading 4.8 M lines (~2.8 s), taking the plain lines apart (`_Take`, ~9.9 s), the banks and nodes (~5.5 s); IM had
+already made the per-line Python tight.  Andreas: "C import reader (Recommended)".  The lines (tc/plan_l56_br.md)
+written before the prototype: every one of IM's 356 imported circuits the main tree's, the C on and off; the import
+saved >= 5 s (6t) and >= 2 s (3t) in both of a same-session pair, every byte of the census's runs, the memory lines.
+
+**What.**  csrc/bulkread.c and bulkread.h (new), `_bulkread_c` (new): the netlist's top file read under the bulk take
+(`_Take.read`, called by `spicenetlist._read_file` with a take, the top file, no `.subckt` open).  BR_OPEN reads the
+file once and declines it -- the Python then reads it as before -- where it holds what the C does not read exactly as
+the Python does: a byte >= 0x80, a carriage return or another control character but the tab, a `;` or a `$`, a
+continuation, a `.subckt`, `.ends`, `.include`, `.inc`, `.lib`, `.control` or `.endc`, a line past 64 KiB, more
+`*COMP` candidates than a run holds; else it lists the `*COMP` candidates (blanks, `*`, blanks, `comp` in any case:
+`_COMP` decides them in Python).  BR_RUN reads the lines in order (the title not read, blank and `*` lines skipped,
+each line without its blanks at either end) and takes `_Take`'s forms -- a resistor's line (not 0), a capacitor's, a
+0 V source's under `merge_shorts`, a pulse current source's (a DC value before `pulse` dropped), no `.` in a name or a
+node, none of the characters `_items` reads apart -- with each value read as `spicecard.number` reads it (its regex's
+form; whole digits an integer, `k`'s product exact before the one rounding, every other factor its `%g` text; the
+sign last, so an integer's -0 is +0.0; a text past 300 characters left to the Python), each node interned (its name
+handed over once), each name hashed by FNV-1a.  At the first line it does not take it stops and hands the line back;
+`_read_file`'s loop reads it as any line (the take tried first, then the record path, the directives), and the C
+goes on after it.  So every element keeps its place among the takes and the records, and a record's `mark` counts
+the takes before it.  The glue puts each run's takes in the take as `_Take.__call__` puts its own (the nodes' names
+-- each a `str` made once -- the values, the counts, the hashes, the 0 V sources); a take the C reads hashes every
+name by the C's function (`_Take.hash_name`: its own takes', `check`'s), so a name taken twice across the C, the
+Python's take and the records is found alike.  Switch `PYCIRCUIT_BULKREAD_C` (`_paths` prefix `bulkread_c:`).
+
+**Tests.**  test_bulkread_c (new, 50): a netlist read with the C on and off leaves the same take and netlist -- every
+node, every value to the bit, the counts, the names' hashes, the 0 V sources in order, the records with their marks
+and lines, the comps -- and where the C read the file it handed back exactly the lines the Python's take refuses (a
+run that ended early on a raise would otherwise compare equal): three drawn netlists of 75 forms and near misses
+(every character that steers a form, a name or node with a `.`, R = 0, a non-zero V, a DC value before `pulse`, six
+and eight pulse values, a parenthesis, a quote inside a node) among the directives and comments; 1 590 value texts
+(every suffix in its order and case, units, signs, a zero's sign, exponents, leading zeros, 2^53 + 1 and times `k`,
+the double's edges, overflow and underflow, 300 and 301 characters, 1 500 drawn) on each form; each edge of a pulse
+0; the title and `.end`; a file without a last newline, empty, a title alone; each reason a file is declined, each
+directive alone (an unclosed `.subckt` or `.control` raising alike); a line's and the candidates' limits; a run's room
+running out every take, at 4 and at 64; the node table past its first arrays, slots and arena (70 002 nodes, each
+made once); the hash; a line the reader cannot read raising alike after the C's takes; the C's factors
+`spicecard._SUFFIX`'s; `import_netlist` the same circuit, with a name read twice (C and C, C and a record, C and the
+Python's take) and a `.print` of a 0 V source the C took, both falling back to the record path alike.  Bitten, each
+alone: 35 of 35 caught (the number's sign, `k`'s exact product, the exponent's whole flag, a factor, `meg`'s order,
+the 300 bound, a letter's run, each character set, the second node's `.`, R = 0, a non-zero short, the DC value, the
+zero edge, the title, the candidates' listing, case, blanks and line, `$`, a continuation, `.subckt`, `.control`, a
+carriage return, the rehash (a duplicate node -- the output equal, the node count not), the hash's prime, a leading
+blank, and in the glue the counts, the shorts' names, the zero edge, the hash switch, a line's number, the names'
+split).  The unit in test_c_abi and the 80-line rule; doc/transient_runtime.md's map; a pinned pair, the bulk take
+and its C reader.  The suite 7 175 passed, 10 skipped, 3 xfailed (VS's 7 118 and the new).
+
+**Measured** (plan L56, 2026-12-03; p261/l56; B = 5c66a8b8, V = the build).
+
+The circuits (IM's harness, l44/cdig.py: the 49 xyce_regression decks and 36 under benchmarks/runs x 4 import variants,
+the 8 IBM netlists x 2): 356 of 356 digests the main tree's with the C on and with it off; the C read 33 files (every
+IBM grid's bulk read among them), declined the rest (most for a continuation).
+
+The census pairs (pinned 0-15, 13 GB scope, quiet-gated, perf stat; no suspend, no OOM, no error; 3t B V V B
+measured twice, 6t V B B V): **the import 3t 7.3 / 7.2 -> 4.0 / 4.0 s and again 7.3 / 7.2 -> 4.0 / 3.9 s (saved 3.3 /
+3.2 and 3.3 / 3.3 s, line 2), 6t 19.7 / 19.7 -> 10.5 / 10.5 s (saved 9.2 / 9.2 s, line 5)**; every run's digests,
+steps, factorizations, kept hits and fallbacks the census's; the import's peak 3t 552-553 MB against 576-584 (-4.0 ..
+-4.2 % of the lower base run), 6t 1016 / 1026 against 1075 (-5.5 / -4.6 %), the DC's within +1.2 %, the run's within
++0.16 %; the transient and the DC unchanged within the runs' spread.  6t's lines handed back 518, its runs 615; the
+C's nodes 2 367 051 (before the merge: 1 531 589 unknowns).  The instrument: the base's two import peaks on 3t read 576
+/ 584 MB in both measurements (1.37 %, past a third of the 3 % line; the same import code read 576-585 MB over the six
+censuses L50-L56); the build's 552-553 every time.  The check unmet after the re-measure it prescribes; the memory line met
+far outside the base's spread -- Andreas: commit.

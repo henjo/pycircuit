@@ -224,7 +224,9 @@ def read(path, take=None):
     case) before a `Card` is made of it, a true return keeping the line
     (no `Card`: the caller holds it); `take.mark()` is stored on every
     top-level `Card` made (`Card.mark`), so that the two can be put back
-    in file order."""
+    in file order.  A take with a `read` (`_Take.read`, the C) reads the
+    top file itself where it can: its `*COMP` candidates and the lines it
+    hands back, read here as any other."""
     net = Netlist()
     with open(path, errors='replace') as fh:
         net.title = fh.readline().strip()
@@ -238,14 +240,24 @@ def _read_file(net, path, title, seen, stack, take=None):
         raise SpiceNetlistError(f'circular .include of {path}')
     seen = seen | {real}
     net.files.append(path)
-    with open(path, errors='replace') as fh:
-        for n, line in enumerate(fh, 1):
-            if '*' in line:             # (only such a line can be one)
-                m = _COMP.match(line)
-                if m:
-                    net.comps.append((m.group(1).strip(), Where(path, n)))
+    fast = (take.read(path, title) if take is not None and title and not stack
+            and hasattr(take, 'read') else None)
+    if fast is None:
+        with open(path, errors='replace') as fh:
+            for n, line in enumerate(fh, 1):
+                if '*' in line:         # (only such a line can be one)
+                    m = _COMP.match(line)
+                    if m:
+                        net.comps.append((m.group(1).strip(), Where(path, n)))
+        lines = spicecard._numbered_lines(path, title=title)
+    else:
+        stars, lines = fast
+        for line, n in stars:
+            m = _COMP.match(line)
+            if m:
+                net.comps.append((m.group(1).strip(), Where(path, n)))
     skipping = None                     # a `.control` block's start
-    for text, here, lineno in spicecard._numbered_lines(path, title=title):
+    for text, here, lineno in lines:
         head = text.split(None, 1)[0].lower()
         if skipping is not None:
             if head == '.endc':
