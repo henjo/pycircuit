@@ -69,7 +69,11 @@ PAIRS = {
                'Newton\'s iteration limit rejected as `take` rejects the exception (a quarter '
                'of the step, imposed where held, nothing recorded as made); the '
                'stage family\'s early abort (`radau_arm`, `_RadauAbort`) is not the C\'s -- '
-               'it runs the multistep family alone',
+               'it runs the multistep family alone; THE BOUND (csrc/lte.h): on CHOLMOD\'s '
+               'reduction the C\'s error test may skip its solve where a proven bound is at '
+               'most half the error under which the law decides as at none (`law_free`, the '
+               'law asked), the error then the bound -- the Python\'s attempt the same, its '
+               'error the estimate',
         'reference': ['pycircuit.circuit.transient:_SteppingLoop.where',
                       'pycircuit.circuit.transient:_SteppingLoop.take',
                       'pycircuit.circuit.transient:_SteppingLoop.early_arm',
@@ -400,7 +404,8 @@ PAIRS = {
                'does not decide, roadmap 303), the dense test where none does; its passes '
                'over the vectors block by block -- each element the serial arithmetic, the '
                'blocks\' maxima in block order, from `LTE_POOL_MIN` unknowns on the pool '
-               '(roadmap 372)',
+               '(roadmap 372); THE BOUND (lte.h) only where the C loop binds it -- never on '
+               'a controller\'s call here',
         'reference': ['pycircuit.circuit.stepcontroller:StepController._charge_lte',
                       'pycircuit.circuit._tran_newton:_StepNewton._early_estimate',
                       'pycircuit.circuit.stepcontroller:StepController._normalised',
@@ -428,6 +433,16 @@ PAIRS = {
                  'pycircuit.circuit._tran_lte_c:_globals',
                  'pycircuit.circuit._tran_lte_c:_Ctx',
                  'pycircuit.circuit._tran_lte_c:_klu_bind'],
+    },
+    'the error test\'s bound and its dense form': {
+        'why': 'THE BOUND (`_cholklu`\'s note): on the reduced J the fixed nodes\' x exact, '
+               'r\' as ck_solve forms it, S the charge rows and the pads, z = K\'^-1 1_S, a '
+               'free node\'s max|r\'| z, then the inductors\' and the sources\' currents '
+               'through their rows, none off S or on a K\' that is not a Stieltjes matrix -- '
+               'the C\'s bound its dense form to rounding (test_cholklu)',
+        'reference': ['pycircuit.circuit.tests.test_cholklu:_bound_reference'],
+        'twin': ['pycircuit.circuit._cholklu:_SRC',
+                 'pycircuit.circuit._tran_loop_c:_bind_bound'],
     },
     'the DC base solve and its C': {
         'why': 'the C base solve is `StandardNewton.solve_system` on the DC operating '
@@ -1262,7 +1277,7 @@ PAIRS = {
 #: module as a script, after the twin was checked.
 RECORD = {
     'the controller law and its C': ('1524666662a6', '716b6f29ec13'),
-'the stepping loop and its C': ('31357bd97386', 'b472bac73134'),
+    'the stepping loop and its C': ('31357bd97386', '1779d9a3f123'),
     'the predictor and its C': ('9e611c84de5a', '75ff231fe1f5'),
     'the branch screen and its C': ('ab462b53e8d9', 'c6a3d7888dea'),
     'the sources and their C': ('635a8af4da45', 'a677ad14e1f7'),
@@ -1275,8 +1290,9 @@ RECORD = {
     'the sine and its scalar form': ('5096cada457f', '827ecf798b4d'),
     'the reduce and its small take': ('b7d4c26c7581', '41b65c2ead50'),
     'the insert and its small copy': ('8b4df58556f0', '4827f496e6dd'),
-    'the Newton solve and its C': ('4d633e64157b', '4a64beca0c28'),
-    'the error test and its C': ('c0cae58efcea', '371d5eead954'),
+    'the Newton solve and its C': ('4d633e64157b', '905a79096436'),
+    'the error test and its C': ('c0cae58efcea', '2704473d2d1d'),
+    "the error test's bound and its dense form": ('d8bc558eb8f5', 'f55851186c05'),
     'the DC base solve and its C': ('593876e975ff', 'c7611bc2fa00'),
     'the PCNR DC solve and its C': ('aad6a35fe27c', 'e33d0998d86d'),
     'the stage predictor and its multistep fast path': ('c010f907bf3e', '2820336205dd'),
@@ -1294,15 +1310,15 @@ RECORD = {
     'the stage step map and its C': ('03f9482bdd72', 'c025357cb495'),
     'the KLU step map and its C': ('5b9b1f672523', '94dfea9dc33d'),
     'the stage walk and its C': ('fc9149f0b806', '9ad1b3df1142'),
-    'the multistep walk and its C': ('f8ceafa5c424', '20ad36adde70'),
+    'the multistep walk and its C': ('f8ceafa5c424', '304eec12aad8'),
     'the multistep step map and its C': ('985dde19187d', 'd6c3dcf5119d'),
     'the stage readers and their one read': ('d25552fe5ede', '2798b147a3c5'),
     "numpy's solve and its kept LU": ('1f8908b895c7', '119066a97f50'),
     "the complex factor's CSC, SciPy's and numpy's": ('2e7218131272', '1eb473b35968'),
     'the readiness reads and their stamps': ('8ee74f103a32', '57a0514222cf'),
     'the behavioural source and its HDL form': ('eb811b119033', '6428eaf454a9'),
-    'the stage loop and its C': ('91d50c728a8a', '9b3929dd0dad'),
-    'the transform loop and its C': ('231bcba1babb', '0939c03b1206'),
+    'the stage loop and its C': ('91d50c728a8a', '0cfbd244bd3e'),
+    'the transform loop and its C': ('231bcba1babb', '69eedafa052f'),
     'the pulse and its arrays': ('7bdf4ed87d73', '21f3cc79de17'),
     'the bulk take and its C reader': ('7a1e28bca050', 'd27cb50bd65d'),
 }

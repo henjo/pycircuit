@@ -486,6 +486,33 @@ def _bind_judge(run, tr, n, judge):
     run.ct = ct
     _plug(s, ffi, 'ctrl', cffi_, ct, ccfn)
     s.keeps_run = int(le.relref != _tran_lte_c._CODES['LTE_RELREF_POINTLOCAL'])
+    s.lte_bound = int(_bind_bound(tr, n, le, sk, lffi))
+    return True
+
+
+def _bind_bound(tr, n, le, sk, lffi):
+    """THE BOUND (csrc/lte.h, `_cholklu`'s note) for the run's error test,
+    where the switch is on and its solver is CHOLMOD's reduction: the rows
+    whose charge may move -- the stamp plan's C, every free node where there
+    is no plan -- set on the solver's symbolic, the bound's entry and the
+    solve whose numerics it reads (the run's `klu_solve`) on `le`.  True
+    where bound."""
+    from pycircuit.circuit import _stamp_plan, _tran_lte_c
+    le.bound_fn = le.bound_solve = lffi.NULL
+    if not _tran_lte_c.BOUND or sk is None or not sk.cholmod:
+        return False
+    lib = sk._lib
+    if getattr(lib, 'bound_entry', None) is None:
+        return False
+    rows = None
+    cp = _stamp_plan.constant_matrix(tr.cir, 'C', np.zeros(n))
+    if cp is not None:
+        rows = np.zeros(n, dtype=np.uint8)
+        rows[np.asarray(cp.flat) // n] = 1
+    if not lib.bound_rows(sk._symbolic, None if rows is None else rows.ctypes.data, n, tr.irefnode):
+        return False
+    le.bound_fn = lffi.cast('void *', lib.bound_entry)
+    le.bound_solve = le.klu_solve
     return True
 
 
@@ -1401,9 +1428,12 @@ def _affine_counted(s):
     error tests held on the full Newton's numeric, its evaluations that took
     the J kAx held, and THE KEPT KEYS' that took a kept factor's -- and the
     held tests that are the seed's (`lte_seeds` less the affine step's) --
-    and THE AFFINE C's C passes spared."""
+    and THE AFFINE C's C passes spared; THE BOUND's tests (csrc/lte.h) that
+    skipped their solve on it."""
     if s.lte_affine:
         _PC['loop_c:affine_lte'] += s.lte_affine
+    if s.lte_bounded:
+        _PC['loop_c:lte_bounded'] += s.lte_bounded
     if s.jkey_held:
         _PC['loop_c:affine_j'] += s.jkey_held
     if s.kept_held:

@@ -734,6 +734,36 @@ static long stage_lte(lte_t *s, long n, long r)
     return LTE_DONE;
 }
 
+/* THE BOUND (lte.h): on the factors in hand where they are the bound's
+   solve's, the reference (`out` as the test makes it; `*made` 1), the
+   tolerance into `tq` (`charge_floor`'s, `tolerance`'s), and the bound of
+   J^-1 Eg against it (lte.h's lte_bound_t); at most `skip_below`: `err`
+   the bound, no solve -- 1.  Else 0: the test goes on, the flags as the
+   estimate left them */
+static int bounded(lte_t *s, long n, long r, int *made)
+{
+    fexcept_t fl;
+    lte_job_t j;
+    double b = INFINITY;
+    *made = 0;
+    if (!(s->skip_below > 0.0) || !s->bound_fn || s->lu_quiet || s->lu_mode != LTE_LU_KLU
+        || s->lu_klu_solve != s->bound_solve)
+        return 0;
+    fegetexceptflag(&fl, FE_ALL_EXCEPT);
+    reference(s, n);
+    *made = 1;
+    j.s = s;
+    j.op = LTE_PASS_TOL;
+    j.floor = s->has_charge ? s->chgtol / s->h1 : 0.0;
+    lte_run(&j, n);
+    if (lte_all_ok(&j)) b = ((lte_bound_t) s->bound_fn)(s->lu_sym, s->lu_num, s->lte, r, s->tq);
+    fesetexceptflag(&fl, FE_ALL_EXCEPT);
+    if (!(b <= s->skip_below)) return 0;
+    s->err = b;
+    s->bounded = 1;
+    return 1;
+}
+
 /* `StepController._max_error` on one attempt: `compute_lte` by `formula`,
    `J^-1 Eg` with the reference row cut and restored (dense: numpy's
    `dgesv`; sparse: `sparse_solve`), `_reference` by `relref` folded into
@@ -744,18 +774,27 @@ static long stage_lte(lte_t *s, long n, long r)
    exists).
    LTE_DONE: `err` the largest normalised error, `out` the new running
    maximum (relref not POINTLOCAL).
+   THE BOUND (lte.h): `err` the bound where it is at most `skip_below`,
+   `bounded` 1, no solve (J^-1 Eg not made).
    A bail (enum lte_status): `err` is not written; `out` and the work
    buffers may hold part of the work -- no caller reads them on a bail --
    and the inputs are only read.  Every return leaves the flags clear. */
 long pcx_lte(lte_t *s)
 {
     long n = s->n, r = s->iref, why;
+    int made;
     s->reused = 0;
+    s->bounded = 0;
     if (s->formula == LTE_FORMULA_STAGE) return stage_lte(s, n, r);
     if (!inputs_finite(s)) return lte_bail(s, LTE_BAIL_NONFINITE);
     if ((why = charge_lte(s, n)) != 0) return lte_bail(s, why);
+    if (bounded(s, n, r, &made)) {
+        feclearexcept(FE_ALL_EXCEPT);
+        s->status = LTE_DONE;
+        return LTE_DONE;
+    }
     if ((why = solve_lte(s, n, r)) != 0) return lte_bail(s, why);
-    reference(s, n);
+    if (!made) reference(s, n);
     if ((why = normalised_error(s, n)) != 0) return lte_bail(s, why);
     feclearexcept(FE_ALL_EXCEPT);
     s->status = LTE_DONE;

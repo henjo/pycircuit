@@ -479,6 +479,11 @@ typedef struct {
     long nthreads;
     void *pool_fn;
     long pooled;          /* OUT, added to: the passes made on the pool */
+    /* THE BOUND (lte.h): [run] 1 where the error test's bound is bound (the
+       glue's, with `bound_fn` on `lte`), 0 never -- judge sets `skip_below`
+       on each adaptive multistep attempt; OWN, this call's: the error tests
+       that skipped their solve on it */
+    long lte_bound, lte_bounded;
 } loop_t;
 long pcx_loop(loop_t *s);
 

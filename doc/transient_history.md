@@ -7052,3 +7052,26 @@ set-up of a short transient: ibmpg3t 23.0 -> 21.3 s, ibmpg6t 20.2 ->
 19.2 s.  One behaviour changed: if CHOLMOD's analysis itself fails (out
 of memory) the run now stops with `MemoryError` where it used to fall
 back to KLU; `PYCIRCUIT_CHOLMOD_AHEAD=0` restores the old path.
+
+## BD: the error test's solve skipped on a proven bound (2026-12-04)
+
+### `_cholklu`'s THE BOUND (`bound_rows`, `bound`, z beside each factor), lte.c's `bounded`, loop.c's `law_free`, `_tran_loop_c._bind_bound`
+
+2026-12-04 (`doc/hdl_roadmap_260824.md`, 380).  On a large grid the
+error test's solve -- J^-1 of the charge estimate, one more solve each
+step -- was the transient's largest cost left, and on most steps its
+answer cannot matter: the step controller grows the step by its full
+factor, or holds it at `max_step`, whatever the error below a threshold
+(0.09 at second order).  Where the run solves on CHOLMOD's reduction, an
+upper bound on that error is now made without the solve: the reduction's
+free-node matrix has no positive off-diagonal entry, so its inverse has
+no negative one, and a single extra solve per factor bounds every later
+test on that factor.  Where the bound is under half the threshold -- the
+controller's own law asked that it decides the same there -- the solve
+is skipped and the error reported is the bound.  The step is the one the
+full test would take, so the results are the same to the bit (the gold
+decks never reach it; the IBM runs: the census's bytes), and every
+accepted step is still provably within tolerance.  ibmpg3t's 10 ns
+transient 171 -> 147 s, ibmpg6t's 191 -> 169 s (12-14 %, the other
+large grids alike), its peak memory about 1 % more: z beside each kept
+factor.  `PYCIRCUIT_LTE_BOUND=0` turns it off.

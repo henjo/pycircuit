@@ -22,6 +22,12 @@
  * SOLVE block) and puts all three back after its one call.
  * pcx_lte reads the inputs and writes the work buffers, `out`, `err` and
  * `status` -- lte.c says what holds after a bail. */
+
+/* THE BOUND's entry (below: `bound_fn`; `_cholklu`'s `ck_bound`): the
+   largest bound / tol over the rows for a numeric's J, `e` and `tol` the
+   unreduced vectors and the reference row; INFINITY where it has none */
+typedef double (*lte_bound_t)(void *sym, void *num, const double *e, long r, const double *tol);
+
 typedef struct {
     long n,                     /* [ctx] unknowns: J is n x n, each vector n */
         iref,                   /* [ctx] the reference row, 0 <= iref < n: cut
@@ -200,6 +206,18 @@ typedef struct {
     long nthreads;
     void *pool_fn;
     long pooled;                /* OUT, added to: the passes made on the pool */
+    /* THE BOUND (`_cholklu`'s note): the multistep test on the factors in
+       hand (`lu_mode` LTE_LU_KLU, not the early abort's: `lu_quiet` 0) where
+       `lu_klu_solve` is `bound_solve` -- the solve whose numerics the bound
+       reads -- makes the reference, the tolerance, and `bound_fn`'s bound of
+       J^-1 Eg against it (lte_bound_t, above); at most `skip_below`, `err`
+       is that bound and no solve is made, `bounded` 1.  [run] `bound_fn`,
+       `bound_solve`: the C loop's glue (NULL: none); [step] `skip_below`:
+       loop.c's, half the error under which the law decides as at none (0:
+       never) */
+    void *bound_fn, *bound_solve;
+    double skip_below;
+    long bounded;               /* OUT: 1 where this call skipped its solve on the bound */
 } lte_t;
 long pcx_lte(lte_t *s);
 

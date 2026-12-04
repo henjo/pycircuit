@@ -123,6 +123,22 @@ supernode -- every row taking its updates as the serial pass gives them.
 Switch: `THREADS` (env `PYCIRCUIT_CHOLMOD_THREADS=0`: the solve on the
 caller alone).  Counted on the numeric (`StructuralKLU.solve_counts`'
 `threaded`: the own solves whose passes the pool took).
+
+THE BOUND.  An upper bound on the error test's J^-1 Eg with no solve (the
+C error test's, csrc/lte.h): where K' is a Stieltjes matrix -- its
+off-diagonals not positive, checked on each factor's values; positive
+definite, as CHOLMOD factored it -- K'^-1 has no negative entry, so for r'
+(the reduced right-hand side, ck_solve's) zero off the free nodes S marks,
+|x_F| <= max|r'| z with z = K'^-1 1_S.  `bound_rows` sets S on the
+symbolic: the free nodes whose charge may move (the caller's rows) and the
+pads -- a free node beside an inductor or a fixed node, where r' is formed
+from e exactly -- a generation per S.  z is made by one solve at a factor's
+first bound and kept beside that factor (the numeric's own and each kept
+slot's, dropped where its values change, swapped with it).  `bound` is
+max over the rows of B / tol: a free node's max|r'| z, a fixed node's |x|
+exact, an inductor's and a source's current through its row in absolute
+values; none (inf) where K' is not a Stieltjes matrix or e is not zero on a
+free node off S.
 """
 import ctypes
 import os
@@ -316,6 +332,13 @@ typedef struct {
     /* THE BUDGET (`ck_room`): the bytes under which a new slot leaves the
        process's resident memory, and the margin it keeps (0: no limit) */
     double keep_limit, keep_margin;
+    /* THE BOUND (`ck_bound_rows`): each reduced row's part -- 1 a free node
+       whose charge may move, 2 a pad (a free node beside an inductor or a
+       fixed node: r' formed there), 0 else -- the pads' rows, and the
+       generation of these rows (0: none set) */
+    unsigned char *bS;
+    int32_t *bpad;
+    long nbpad, bgen;
 } ck_sym;
 
 /* a kept factor: L's values and J's (the solve reads J's), and whether they
@@ -328,6 +351,11 @@ typedef struct {
        values `Ax` are, where `tagged` */
     double tag[4];
     int tagged;
+    /* THE BOUND: z = K'^-1 1_S of these values (`m` doubles; NULL none
+       made), made for the rows' generation `zgen` (0: none; minus it: K' not
+       a Stieltjes matrix) */
+    double *z;
+    long zgen;
 } ck_slot;
 
 typedef struct {
@@ -360,6 +388,9 @@ typedef struct {
        `Ax` are, where `tagged` */
     double tag[4];
     int tagged;
+    /* THE BOUND: z of the numeric's own values, as a slot's */
+    double *z;
+    long zgen;
 } ck_num;
 
 static void *ck_alloc(size_t n, size_t s) { return calloc(n ? n : 1, s); }
@@ -425,6 +456,7 @@ static int ck_free_symbolic(void **ps, void *common)
     free(s->v_pav); free(s->v_pva); free(s->l_pll); free(s->l_p1); free(s->l_p2);
     free(s->l_k11); free(s->l_k22); free(s->l_k12); free(s->d_src); free(s->d_dst);
     free(s->Kp); free(s->Ki);
+    free(s->bS); free(s->bpad);
     free(s);
     *ps = NULL;
     return 1;
@@ -639,6 +671,7 @@ static void ck_drop(ck_num *n)
     for (i = 0; i < n->nslot; i++) {
         if (n->slot[i].x) C_.fre(n->slot_xsize, sizeof(double), n->slot[i].x, &n->cm);
         free(n->slot[i].Ax);
+        free(n->slot[i].z);
         memset(&n->slot[i], 0, sizeof(ck_slot));
     }
     n->nslot = 0;
@@ -655,7 +688,7 @@ static int ck_free_numeric(void **pn, void *common)
     if (n->K) C_.fsp(&n->K, &n->cm);
     C_.finish(&n->cm);
     free(n->Ax); free(n->x); free(n->rhs);
-    free(n->w); free(n->e);
+    free(n->w); free(n->e); free(n->z);
     free(n->ub); free(n->ucnt);
     free(n);
     *pn = NULL;
@@ -669,8 +702,10 @@ static int ck_values(const ck_sym *s, ck_num *n, const double *Ax)
 {
     long k;
     double *Kx = (double *) n->K->x;
-    /* (THE KEPT KEYS: other values in these buffers -- no tag) */
+    /* (THE KEPT KEYS: other values in these buffers -- no tag; THE BOUND:
+       no z) */
     n->tagged = 0;
+    n->zgen = 0;
     for (k = 0; k < s->nnz; k++) {
         if (!isfinite(Ax[k])) return 0;
         n->Ax[k] = Ax[k];
@@ -733,11 +768,12 @@ static int ck_same(const ck_sym *s, const double *a, const double *b)
 }
 
 /* the numeric's factor and a slot's exchanged: L's values, J's, whether
-   they are a factor of them and their tag -- pointers, no copy */
+   they are a factor of them, their tag and their z -- pointers, no copy */
 static void ck_swap(ck_num *n, ck_slot *t)
 {
     double *p = (double *) n->L->x, tag[4];
     int v = n->valid;
+    long zg;
     n->L->x = t->x; t->x = p;
     p = n->Ax; n->Ax = t->Ax; t->Ax = p;
     n->valid = t->valid; t->valid = v;
@@ -745,6 +781,8 @@ static void ck_swap(ck_num *n, ck_slot *t)
     memcpy(n->tag, t->tag, sizeof(tag));
     memcpy(t->tag, tag, sizeof(tag));
     v = n->tagged; n->tagged = t->tagged; t->tagged = v;
+    p = n->z; n->z = t->z; t->z = p;
+    zg = n->zgen; n->zgen = t->zgen; t->zgen = zg;
 }
 
 /* THE KEPT KEYS: whether two step keys are the same -- each double by ==,
@@ -1537,6 +1575,174 @@ static void ck_own(void *sym, int on)
     if (s) s->own = on != 0;
 }
 
+/* THE BOUND (the module's note): the rows' parts from `rows` -- n bytes,
+   the unreduced rows whose charge may move (NULL: every free node) -- and
+   `r` the reference row, the pads added; a new generation where they are
+   not the last ones.  1, or 0 (not this symbolic's size, no memory) */
+static int ck_bound_rows(void *sym, const unsigned char *rows, long n, long r)
+{
+    ck_sym *s = (ck_sym *) sym;
+    unsigned char *S;
+    int32_t *pad;
+    long k, c, np = 0;
+    int64_t p;
+    if (!s || n != s->m + 1 || r < 0 || r >= n) return 0;
+    S = (unsigned char *) ck_alloc((size_t) s->m, 1);
+    if (!S) return 0;
+    for (k = 0; k < s->m; k++)
+        S[k] = s->kind[k] == 0 && s->fidx[k] >= 0 && (!rows || rows[k + (k >= r)]);
+    for (k = 0; k < s->nl; k++) {
+        if (s->l_n1[k] >= 0 && s->fidx[s->l_n1[k]] >= 0) S[s->l_n1[k]] = 2;
+        if (s->l_n2[k] >= 0 && s->fidx[s->l_n2[k]] >= 0) S[s->l_n2[k]] = 2;
+    }
+    for (k = 0; k < s->nv; k++)
+        for (c = s->v_node[k], p = s->Ap[c]; p < s->Ap[c + 1]; p++)
+            if (s->kind[s->Ai[p]] == 0 && s->fidx[s->Ai[p]] >= 0) S[s->Ai[p]] = 2;
+    if (s->bS && memcmp(s->bS, S, (size_t) s->m) == 0) {
+        free(S);
+        return 1;
+    }
+    for (k = 0; k < s->m; k++) np += S[k] == 2;
+    pad = (int32_t *) ck_alloc((size_t) np, sizeof(int32_t));
+    if (!pad) {
+        free(S);
+        return 0;
+    }
+    for (k = 0, np = 0; k < s->m; k++) if (S[k] == 2) pad[np++] = (int32_t) k;
+    free(s->bS);
+    free(s->bpad);
+    s->bS = S;
+    s->bpad = pad;
+    s->nbpad = np;
+    s->bgen++;
+    return 1;
+}
+
+/* THE BOUND's z for the numeric's own factor: K'^-1 1_S by the solve (b zero
+   off the free nodes: the fixed nodes 0, no inductor term), and whether K' is
+   a Stieltjes matrix -- the free block's off-diagonals not positive, each
+   inductor's diagonal negative and its two incidences of opposite signs
+   (K''s off-diagonals the sums of these), z not negative and finite; K'
+   positive definite: CHOLMOD factored it -- the generation kept, minus it
+   where not.  1, or 0 (no memory, the solve failed) */
+static int ck_bound_z(ck_sym *s, ck_num *n)
+{
+    const double *Ax = n->Ax;
+    long k, c, bad = 0;
+    int64_t p;
+    if (!n->z && !(n->z = (double *) malloc((size_t) s->m * sizeof(double)))) return 0;
+    for (k = 0; k < s->m; k++) n->z[k] = s->bS[k] ? 1.0 : 0.0;
+    if (!ck_solve(s, n, (int) s->m, 1, n->z, NULL)) return 0;
+    for (c = 0; c < s->m && !bad; c++) {
+        if (s->kind[c] != 0 || s->fidx[c] < 0) continue;
+        if (!(n->z[c] >= 0.0 && n->z[c] < INFINITY)) bad = 1;
+        for (p = s->Ap[c]; p < s->Ap[c + 1]; p++)
+            if (s->Ai[p] != c && s->kind[s->Ai[p]] == 0 && s->fidx[s->Ai[p]] >= 0 && Ax[p] > 0.0) bad = 1;
+    }
+    for (k = 0; k < s->nl; k++)
+        if (!(Ax[s->l_pll[k]] < 0.0)
+            || (s->l_n1[k] >= 0 && s->l_n2[k] >= 0 && Ax[s->l_p1[k]] * Ax[s->l_p2[k]] > 0.0)) bad = 1;
+    n->zgen = bad ? -s->bgen : s->bgen;
+    return 1;
+}
+
+/* the pads' r' as ck_solve forms it, into `W` at their rows, after the fixed
+   nodes' x (exact) at theirs: the largest |r'| */
+static double ck_bound_pads(const ck_sym *s, const double *Ax, const double *e, long r, double *W)
+{
+    long k, c;
+    int64_t p;
+    double rho = 0.0;
+    for (k = 0; k < s->nv; k++) W[s->v_node[k]] = e[s->v_row[k] + (s->v_row[k] >= r)] / Ax[s->v_pva[k]];
+    for (k = 0; k < s->nbpad; k++) W[s->bpad[k]] = e[s->bpad[k] + (s->bpad[k] >= r)];
+    for (k = 0; k < s->nl; k++) {
+        double g = -1.0 / Ax[s->l_pll[k]], bl = e[s->l_row[k] + (s->l_row[k] >= r)];
+        long n1 = s->l_n1[k], n2 = s->l_n2[k];
+        if (n1 >= 0 && s->fidx[n1] >= 0) W[n1] += g * Ax[s->l_p1[k]] * bl;
+        if (n2 >= 0 && s->fidx[n2] >= 0) W[n2] += g * Ax[s->l_p2[k]] * bl;
+        if (n1 >= 0 && n2 >= 0) {
+            if (s->fidx[n1] >= 0 && s->fidx[n2] == -2) W[n1] -= g * Ax[s->l_p1[k]] * Ax[s->l_p2[k]] * W[n2];
+            if (s->fidx[n2] >= 0 && s->fidx[n1] == -2) W[n2] -= g * Ax[s->l_p2[k]] * Ax[s->l_p1[k]] * W[n1];
+        }
+    }
+    for (k = 0; k < s->nv; k++)
+        for (c = s->v_node[k], p = s->Ap[c]; p < s->Ap[c + 1]; p++)
+            if (s->kind[s->Ai[p]] == 0 && s->fidx[s->Ai[p]] >= 0) W[s->Ai[p]] -= Ax[p] * W[c];
+    for (k = 0; k < s->nbpad; k++) {
+        double a = fabs(W[s->bpad[k]]);
+        if (a > rho || isnan(a)) rho = a;
+    }
+    return rho;
+}
+
+/* THE BOUND (the module's note): the largest B_i / tol_i over the rows, B >=
+   |J^-1 e| entrywise for the numeric's J -- a free node's rho z, a fixed
+   node's |x| exact, an inductor's and a source's current through its row --
+   or INFINITY where there is none (no rows set, the numeric not a factor, K'
+   not a Stieltjes matrix, e not zero on a free node off S).  `e`, `tol` the
+   unreduced vectors (m + 1, `r` the reference row), tol positive.  A NaN
+   anywhere is the answer's.  Makes z at its factor's first bound; writes the
+   numeric's `x` (work) */
+static double ck_bound(void *sym, void *num, const double *e, long r, const double *tol)
+{
+    ck_sym *s = (ck_sym *) sym;
+    ck_num *n = (ck_num *) num;
+    const double *z, *Ax;
+    double rho = 0.0, M = 0.0, b, *W;
+    long k, c;
+    int64_t p;
+    if (!s || !n || !s->bS || !n->valid || r < 0 || r > s->m) return INFINITY;
+    if (n->zgen != s->bgen && n->zgen != -s->bgen && !ck_bound_z(s, n)) return INFINITY;
+    if (n->zgen != s->bgen) return INFINITY;
+    z = n->z; Ax = n->Ax; W = n->x;
+    /* the free nodes: rho over S's (r' = e there, the pads' below), M the
+       largest z / tol, e zero off S */
+    for (k = 0; k < s->m; k++) {
+        long i = k + (k >= r);
+        double q;
+        if (s->kind[k] != 0 || s->fidx[k] < 0) continue;
+        if (s->bS[k] == 1) {
+            double a = fabs(e[i]);
+            if (a > rho || isnan(a)) rho = a;
+        } else if (s->bS[k] == 0 && e[i] != 0.0) {
+            return INFINITY;
+        }
+        q = z[k] / tol[i];
+        if (q > M || isnan(q)) M = q;
+    }
+    b = ck_bound_pads(s, Ax, e, r, W);
+    if (b > rho || isnan(b)) rho = b;
+    b = rho * M;
+#define CK_NODE(q) (s->fidx[q] >= 0 ? rho * z[q] : fabs(W[q]))
+    for (k = 0; k < s->nv; k++) {
+        double q = fabs(W[s->v_node[k]]) / tol[s->v_node[k] + (s->v_node[k] >= r)];
+        if (q > b || isnan(q)) b = q;
+    }
+    for (k = 0; k < s->nl; k++) {
+        long lr = s->l_row[k];
+        double v = fabs(e[lr + (lr >= r)]);
+        if (s->l_n1[k] >= 0) v += fabs(Ax[s->l_p1[k]]) * CK_NODE(s->l_n1[k]);
+        if (s->l_n2[k] >= 0) v += fabs(Ax[s->l_p2[k]]) * CK_NODE(s->l_n2[k]);
+        W[lr] = v / fabs(Ax[s->l_pll[k]]);
+        v = W[lr] / tol[lr + (lr >= r)];
+        if (v > b || isnan(v)) b = v;
+    }
+    for (k = 0; k < s->nv; k++) {
+        double v;
+        c = s->v_node[k];
+        v = fabs(e[c + (c >= r)]);
+        for (p = s->Ap[c]; p < s->Ap[c + 1]; p++) {
+            long q = s->Ai[p];
+            if (q == s->v_row[k] || s->kind[q] == 1) continue;
+            v += fabs(Ax[p]) * (s->kind[q] == 2 ? W[q] : CK_NODE(q));
+        }
+        v = v / fabs(Ax[s->v_pav[k]]) / tol[s->v_row[k] + (s->v_row[k] >= r)];
+        if (v > b || isnan(v)) b = v;
+    }
+#undef CK_NODE
+    return b;
+}
+
 void *pcx_cholklu(int which)
 {
     switch (which) {
@@ -1558,6 +1764,8 @@ void *pcx_cholklu(int which)
     case 15: return (void *) ck_tag_clear;
     case 16: return (void *) ck_pattern;
     case 17: return (void *) ck_order;
+    case 18: return (void *) ck_bound;
+    case 19: return (void *) ck_bound_rows;
     }
     return NULL;
 }
@@ -1612,6 +1820,13 @@ class _Lib:
         ## or 0); `analyze` both
         self.pattern = fn(16, vp, ct.c_int, ip, ip, ip, ct.c_long)
         self.order = fn(17, ct.c_int, vp)
+        ## THE BOUND: `bound_rows(sym, rows, n, r)` the rows whose charge may
+        ## move (n bytes, or None: every free node; 1, or 0), `bound(sym, num,
+        ## e, r, tol)` the bound (inf: none), and the address the C error test
+        ## calls (`bound_entry`)
+        self.bound_rows = fn(19, ct.c_int, vp, vp, ct.c_long, ct.c_long)
+        self.bound = fn(18, ct.c_double, vp, vp, dp, ct.c_long, dp)
+        self.bound_entry = int(ffi.cast('uintptr_t', entry(18)))
         self.klu_defaults = klu.klu_defaults
 
 

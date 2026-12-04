@@ -179,6 +179,7 @@ static void attempt_made(loop_t *s, const loop_attempt_t *a, int judged, int acc
         s->lte_seeds += nt->lte_held;
         s->lte_affine += nt->lte_affine;
         s->lte_reused += le->reused;
+        s->lte_bounded += le->bounded;
         s->lte_euler += a->formula == PCX_FORMULA_EULER;
     }
     s->iters += nt->iters;
@@ -598,6 +599,34 @@ static void newton_reject(loop_t *s, const loop_attempt_t *a)
     s->h = a->h * 0.25;
 }
 
+/* THE BOUND's threshold (lte.h): half the error under which this attempt's
+   law decides as at none -- grown by the whole `max_growth` ((target /
+   e)^(1/p) at least it) or held at `max_step` (h times that at least
+   max_step), target 0.9^p as ctrl.c's -- where the law itself, asked on
+   copies of its state at no error and at three quarters of that error (a
+   margin for the solve's own rounding), decides the same: its step is then
+   the same for any error up to there.  Else 0: no skip */
+static double law_free(const loop_t *s, const ctrl_t *ct, const loop_attempt_t *a)
+{
+    ctrl_t lo = *ct, hi;
+    double p = (a->formula == PCX_FORMULA_EULER) ? 2.0 : 3.0, target = pow(0.9, p);
+    double t = target / pow(ct->max_growth, p);
+    if (s->max_step > 0.0) {
+        double c = target * pow(a->h / s->max_step, p);
+        if (c > t) t = c;
+    }
+    lo.p = p;
+    lo.h = a->h;
+    lo.max_step = s->max_step;
+    lo.point = s->npoint - 1;
+    hi = lo;
+    lo.err = 0.0;
+    hi.err = 0.75 * t;
+    CALL(s->ctrl_fn, pcx_ctrl, &lo);
+    CALL(s->ctrl_fn, pcx_ctrl, &hi);
+    return (lo.accepted && hi.accepted && lo.h_next == hi.h_next) ? 0.5 * t : 0.0;
+}
+
 /* 3. judge (`_SteppingLoop.judge`, `_LMMSteps.judge`): a fixed grid's next
    step; adaptive, the error test (`error_test`), the controller's law, the
    rejection budget (`retry_at_point`).  LOOP_JUDGE_ACCEPT (`h_next` set),
@@ -620,6 +649,7 @@ static long judge(loop_t *s, loop_attempt_t *a)
     kept_h = ct->retry_h;
     kept_err = ct->retry_err;
     kept_q = ct->q_carried;
+    ((lte_t *) s->lte)->skip_below = s->lte_bound ? law_free(s, ct, a) : 0.0;
     if ((st = error_test(s, a)) != 0) return st;
     ct->err = a->err;
     /* (`_max_error`'s exponent: the order + 1; the point the attempt left
@@ -2430,6 +2460,7 @@ long pcx_loop(loop_t *s)
     s->full_reused = s->fb_reused = s->lte_reused = 0;
     s->maps = 0;
     s->lte_affine = s->jkey_held = s->kept_held = s->c_spared = 0;
+    s->lte_bounded = 0;
     s->xatt_p = s->xatt;
     s->qatt_p = s->qatt;
     s->iqatt_p = s->iqatt;

@@ -29,6 +29,16 @@ and the hand-backs (`lte_c:bail:<why>`); the C loop re-creates the first
 three for the tests it makes.  Switch: `ENABLED` (env `PYCIRCUIT_LTE_C=0`),
 read on every call and by the C loop on every adaptive entry.
 
+THE BOUND (csrc/lte.h, `_cholklu`'s note): in the C loop's error test on
+the factors in hand, where the run's solver is CHOLMOD's reduction, an
+upper bound on the error made with no solve -- and where it is at most half
+the error under which the controller's law decides as at none (loop.c asks
+the law), the solve is skipped and the error reported is the bound.  The
+step is the one the full test would take, every accepted step still within
+tolerance.  The C loop binds it (`_tran_loop_c._bind_judge`); never on a
+controller's call here.  Switch: `BOUND` (env `PYCIRCUIT_LTE_BOUND=0`),
+read where the C loop binds a run.
+
 SERVED: `IntegralController` and `PIController` exactly (their laws stay
 Python: `StepController._max_error` is the one call both make), Gear-2 and
 the trapezoid on the charge form (`h_last2` known: from a run's third
@@ -72,6 +82,8 @@ _PC = _paths.COUNTS
 _no = _paths.no
 
 ENABLED = os.environ.get('PYCIRCUIT_LTE_C', '1') != '0'
+#: THE BOUND (the module's note) in the C loop's error test
+BOUND = os.environ.get('PYCIRCUIT_LTE_BOUND', '1') != '0'
 STATUS = 'not loaded'
 
 LTE_C = _cbuild.csrc('lte.c')

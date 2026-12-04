@@ -19071,3 +19071,64 @@ kept hits and fallbacks the census's; the peaks within +0.38 % (3t's run; line 1
 line: 3t B 175.0 / 170.0, V 172.8 / 169.9 s; 6t B 189.7 / 188.8, V 197.3 / 192.7 s -- checked: the build's 6t run with
 the analysis ahead off and on, interleaved (0 1 1 0), 192.2 / 192.5 / 190.0 / 189.9 s, the same digest: the census's
 gap is the runs' spread (the same code 189.9-197.3 s), not the thread's.
+
+## 2026-12-04 — 380. BD: the error test's solve skipped on a proven bound -- on CHOLMOD's reduction, where the law's decision cannot depend on the error; every byte the same
+
+**Why**  Plan 261 L60 sized the error test's solve as the large grids' last big cost (~45 s of ibmpg3t's 10 ns
+transient); L61 sized a skip on an ESTIMATE on every circuit: on the gold decks the test sets the step on a median 53 %
+of steps and the estimate reads low (jge 1/7 of the error), so even the strictest setting moved 4 decks and accepted 3
+steps the test rejects -- Andreas asked whether it was worth it; I said not as it stood and proposed a bound.  L62
+(tc/plan_l62_bd.md) measured one: logged on 1t-6t it held on every test and lay under half the law-free threshold on
+49-67 % of them; forced, 3t and 6t gave the census's bytes and saved 27.6 s and 22.0 s in two pairs each (the 20 s
+line).  Andreas: "Yes".  The lines (plan, BUILD) before the build: the 27 gold decks' digests and summed time (V / B
+<= 1.01), the census's digests and >= 20 s saved on 3t and 6t in both pairs, VmHWM +<= 3 %.
+
+**What.**  THE BOUND (`_cholklu`): where K' -- the reduction's free-node matrix -- is a Stieltjes matrix (off-diagonals
+not positive, checked on each factor's values; positive definite, as CHOLMOD factored it), K'^-1 has no negative
+entry, so |x_F| <= max|r'| z with z = K'^-1 1_S for r' zero off S.  `bound_rows` sets S on the symbolic -- the free
+nodes whose charge may move (the stamp plan's C rows) and the pads (beside an inductor or a fixed node, r' formed from
+e exactly) -- a generation per S; z is made by one solve at a factor's first bound and kept beside it (the numeric's own
+and each kept slot's: dropped where its values change, swapped with it); `bound` is max over the rows of B / tol -- a
+free node's max|r'| z, a fixed node's |x| exact, an inductor's and a source's current through its row -- inf where
+K' is not a Stieltjes matrix or e is not zero on a free node off S.  lte.c: on the factors in hand (not the early
+abort's) where they are the bound's solve's, the reference, the tolerance and the bound; at most `skip_below`, `err` is
+the bound and no solve is made (lte_t at the end: `bound_fn`, `bound_solve`, `skip_below`, `bounded`).  loop.c's judge:
+`skip_below` half the threshold t (0.9^p / growth^p, or 0.9^p (h / max_step)^p where larger) where the law itself,
+asked on copies of its state at no error and at 3/4 t, decides the same (`law_free`) -- a wrong t can only lose skips.
+`_tran_loop_c._bind_judge` binds it where the run's solver is CHOLMOD's reduction (`_bind_bound`).  The error a skipped
+test reports is the bound (`last_err` too); the step is the full test's.  Switch `_tran_lte_c.BOUND` (env
+`PYCIRCUIT_LTE_BOUND=0`); `_paths` `loop_c:lte_bounded`.
+
+**Tests.**  test_cholklu (+9): the bound at least max|J^-1 e| / tol over drawn e and tolerances (the charge rows; every
+row with S every free node), equal to its dense form (`_bound_reference`) to 1e-12; none off S and on a K' with a
+negative conductance; z made once per factor, dropped with new values, brought back with a kept factor (no solve);
+the grid's run with the bound the run without it byte for byte (C loop; the Python loop's run the C's), skips counted,
+none on KLU or a stage method; the law at any error up to 3/4 t as at none over orders, steps and caps, not just above
+t; loop.c's last `skip_below` the threshold of its attempt; lte.c's skip contract on the loop's own state (skips at
+its bound, solves just under, never on the early abort's call or with no limit).  Bitten, each alone: 15 of 17
+caught (z kept past new values, z not swapped, the sign check, the pads' inductor term, a fixed node not exact, e off S
+taken, no pads, a non-Stieltjes z used, a source row dropped, no reference on a skip, the limit doubled, the early
+abort's call bounded, the probe beyond t, t not halved, the growth not powered, never bound); two equivalent (the
+reference made twice, the bound made with no limit: work only).  Pinned pairs: the new pair (the bound and its dense
+form) recorded; re-recorded after their twins: the stepping loop and its C, the error test and its C (texts naming THE
+BOUND), and four whose C text includes lte.h or loop.c unchanged in behaviour (the Newton solve, the multistep walk,
+the stage loop, the transform loop).  The suite 7 211 passed, 10 skipped, 3 xfailed (TS's 7 200, the 9 new, the
+new pair's 2).
+
+**Measured** (plan L62, 2026-12-04; p261/l62; B = 8cc8bb43 (wt8), V = the build).
+
+The 27 gold decks, a warm round and three interleaved, the deck default and Radau: every digest, step, rejection
+and Newton count the same, the bound never reached (no deck solves on CHOLMOD's reduction: `lte_bounded` 0 on every
+run); summed V / B (median of the rounds) the deck default 1.0004, Radau 0.9986, both 0.9986 (line 1.01).
+
+The census pairs (pinned 0-15, quiet-gated, 13 GB scope, perf stat; 3t B V V B, 6t V B B V, 1t 2t 4t 5t a pair each;
+no suspend, no OOM, no error): every run's wave and DC digests, steps, rejections, factorizations and kept hits the
+census's.  The 10 ns transient: **3t 171.0 / 171.2 -> 147.2 / 147.8 s (saved 23.8 / 23.4 s), 6t 192.2 / 189.8 ->
+167.4 / 169.7 s (saved 24.8 / 20.1 s; line 20 in both pairs)**; 6t's second pair meets the line by 0.1 s, its
+instructions -9.4 % as the first's (3t -9.6 % in both; cycles -14.7 % / -13.0 %).  Recorded, no line: 1t 5.3 -> 5.0,
+2t 25.4 -> 21.3, 4t 213.1 -> 183.7, 5t 136.4 -> 121.7 s.  Tests skipped of all: 1t 629 / 1 295, 2t 862 / 1 294, 3t
+789 / 1 296, 4t 818 / 1 137, 5t 669 / 1 299, 6t 789 / 1 295; the solves 3t 2 597 -> 1 851, 6t 2 595 -> 1 850 (z: 43
+and 44 solves).  The run's peak 3t +91 / +95 MB (+1.0 %), 6t +140 / +139 MB (+1.3 %) -- z beside each of 12 factors
+(line 3 %).  Against L62's forced prototype the build's V times are the same (there 3t 146.5 / 147.2, 6t 168.2 /
+172.5 s, the same skips and z solves); the saving reads less than its 27.6 / 22.0 s because this session's B ran
+faster (3t 171 s against 173-176 s).

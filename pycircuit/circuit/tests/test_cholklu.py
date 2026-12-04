@@ -5,7 +5,9 @@ free nodes' symmetric positive definite system factored -- as a dense solve
 makes it; the plan declining what is not a grid; a matrix CHOLMOD will not
 factor KLU's; a transient on it its KLU run, its C the Python's; the kept
 factors, the step ladder, the glue's own solve on CHOLMOD's factor, the
-first Newton iterate taken on an affine circuit, and the affine step."""
+first Newton iterate taken on an affine circuit, the affine step, and the
+error test's bound (its solve skipped where a proven bound leaves the
+law's decision what it would be)."""
 import ctypes
 import hashlib
 import types
@@ -1621,3 +1623,269 @@ def test_a_grid_run_with_its_analysis_ahead_is_its_run(c_on, monkeypatch):
     assert da.pop('solver.analysis:ahead', 0) >= 1 and 'solver.analysis:ahead' not in dw
     assert da == dw
     assert np.array_equal(ahead[1], whole[1]) and ahead[4] == whole[4]
+
+
+def _bound(sk, e, r, tol):
+    """THE BOUND (`_cholklu`'s note) of the solver's run numeric for `e` and
+    `tol` (unreduced, `r` the reference row)."""
+    ptr = lambda a: a.ctypes.data_as(ctypes.POINTER(ctypes.c_double))
+    return sk._lib.bound(sk._symbolic, sk._numeric, ptr(e), r, ptr(tol))
+
+
+def _bound_rows(sk, c, rows):
+    """`rows` (n bytes, or None) set as the rows whose charge may move."""
+    iref = c.get_node_index(gnd)
+    return sk._lib.bound_rows(sk._symbolic, None if rows is None else rows.ctypes.data, c.n, iref)
+
+
+def _charge_rows(c):
+    """The rows of `c` whose charge may move: C's rows with an entry."""
+    return (np.abs(np.asarray(c.C(np.zeros(c.n)))).sum(axis=1) != 0).astype(np.uint8)
+
+
+def _bound_reference(J, kind, e, r, tol, rows):
+    """THE BOUND made dense: on the reduced J, `kind` its rows' (0 a node, 1 a
+    V branch, 2 an L branch), the unreduced `e` and `tol` (`r` the reference
+    row) and `rows` (None: every free node) -- the fixed nodes' x, r' as the
+    reduction forms it, S and its pads, z = J^-1 1_S, a free node's max|r'|
+    z and a fixed node's |x|, then the inductors' and the sources' currents
+    through their rows; inf where e is not zero on a free node off S."""
+    er, tr = np.delete(e, r), np.delete(tol, r)
+    m = J.shape[0]
+    V, Ls = np.flatnonzero(kind == 1), np.flatnonzero(kind == 2)
+    vnode = {v: int(next(q for q in np.flatnonzero(J[:, v]) if q != v)) for v in V}
+    fixed = np.zeros(m, bool)
+    fixed[list(vnode.values())] = True
+    free = (kind == 0) & ~fixed
+    x = np.zeros(m)
+    for v, a in vnode.items():
+        x[a] = er[v] / J[v, a]
+    g = {k: -1.0 / J[k, k] for k in Ls}
+    rp = np.where(free, er, 0.0)
+    K = J[np.ix_(free, fixed)].copy()
+    for k in Ls:
+        rp[free] += g[k] * J[free, k] * er[k]
+        K += g[k] * np.outer(J[free, k], J[k, fixed])
+    rp[free] -= K @ x[fixed]
+    pad = free & ((J[:, Ls] != 0).any(axis=1) | (J[:, fixed] != 0).any(axis=1))
+    S = free & ((np.ones(m, bool) if rows is None else np.delete(rows, r) != 0) | pad)
+    if np.any(er[free & ~S] != 0.0):
+        return np.inf
+    z = np.linalg.solve(J, S.astype(float))
+    rho = float(np.max(np.abs(rp[S]), initial=0.0))
+    B = np.where(free, rho * z, np.abs(x))
+    B[kind != 0] = 0.0
+    for k in Ls:
+        B[k] = (abs(er[k]) + sum(abs(J[k, q]) * B[q] for q in np.flatnonzero(J[k]) if q != k)) / abs(J[k, k])
+    for v, a in vnode.items():
+        nb = [q for q in np.flatnonzero(J[a]) if q != v and kind[q] != 1]
+        B[v] = (abs(er[a]) + sum(abs(J[a, q]) * B[q] for q in nb)) / abs(J[a, v])
+    return float(np.max(B / tr))
+
+
+def test_the_bound_holds_and_is_its_dense_form():
+    """THE BOUND on the grid's reduction (fixed nodes, inductors from a fixed
+    node, across the mesh and to ground, sources): over drawn e -- on the
+    charge rows, and on every row with S every free node -- and drawn
+    tolerances, at three steps: at least max |J^-1 e| / tol, and its dense
+    form to rounding."""
+    c = _grid(8, 7)
+    iref, n = c.get_node_index(gnd), c.n
+    rng = np.random.default_rng(4)
+    for rows in (_charge_rows(c), None):
+        sk = _solver(c)
+        sk.solve(_matrix(c, 1e-12)[0], np.ones(n - 1), None)
+        assert _bound_rows(sk, c, rows) == 1
+        kind = np.asarray(sk._ck_kind)
+        for h in (1e-12, 3e-12, 1e-11):
+            J, _ = _matrix(c, h)
+            sk.solve(J, np.ones(n - 1), None)
+            for _ in range(60):
+                e = rng.standard_normal(n) * 10.0 ** rng.uniform(-3, 0, n)
+                if rows is not None:
+                    e[rows == 0] = 0.0
+                e[iref] = 0.0
+                tol = 10.0 ** rng.uniform(-6, -2, n)
+                b = _bound(sk, e, iref, tol)
+                err = float(np.max(np.abs(np.linalg.solve(J, np.delete(e, iref))) / np.delete(tol, iref)))
+                ref = _bound_reference(J, kind, e, iref, tol, rows)
+                assert err <= b * (1 + 1e-12) and abs(b - ref) <= 1e-12 * ref, (h, err, b, ref)
+
+
+def test_the_bound_is_none_off_its_rows_or_where_k_is_not_a_stieltjes_matrix():
+    """None (inf): e not zero on a free node whose charge cannot move (a mesh
+    node without its capacitor), finite with it zero there; a negative
+    conductance across the mesh (K' still positive definite, one
+    off-diagonal above zero) for any e; no rows set."""
+    c = _grid(8, 7)
+    del c['c2_3']
+    iref, n = c.get_node_index(gnd), c.n
+    rows = _charge_rows(c)
+    sk = _solver(c)
+    J, _ = _matrix(c, 1e-12)
+    sk.solve(J, np.ones(n - 1), None)
+    tol = np.full(n, 1e-3)
+    assert _bound(sk, np.ones(n), iref, tol) == np.inf
+    assert _bound_rows(sk, c, rows) == 1
+    e = rows.astype(float)
+    e[iref] = 0.0
+    assert np.isfinite(_bound(sk, e, iref, tol))
+    hole = c.get_node_index(c.nodenames['n2_3'])
+    assert rows[hole] == 0
+    e[hole] = 1e-9
+    assert _bound(sk, e, iref, tol) == np.inf
+    c = _grid(8, 7)
+    c['rneg'] = R('n1_1', 'n2_2', r=-50.0)
+    sk = _solver(c)
+    assert sk.cholmod
+    J, _ = _matrix(c, 1e-12)
+    sk.solve(J, np.ones(n - 1), None)
+    assert _bound_rows(sk, c, None) == 1
+    assert _bound(sk, np.zeros(n), iref, tol) == np.inf
+
+
+def test_a_factors_z_goes_with_its_values():
+    """z is made once per factor (one solve) and kept beside it: a second
+    bound on the factor solves nothing; a refactor of other values drops it
+    (the bound a fresh solver's, one solve); a kept factor swapped back
+    brings its own (its first bound's bytes, no solve)."""
+    c = _grid(8, 7)
+    iref, n = c.get_node_index(gnd), c.n
+    rows = _charge_rows(c)
+    J1, J2 = _matrix(c, 1e-12)[0], _matrix(c, 3e-12)[0]
+    rng = np.random.default_rng(5)
+    e = rng.standard_normal(n) * rows
+    e[iref] = 0.0
+    tol = 10.0 ** rng.uniform(-6, -2, n)
+    b = np.ones(n - 1)
+    sk = _solver(c)
+    sk.keep_factors(3)
+    sk.solve(J1, b, None)
+    assert _bound_rows(sk, c, rows) == 1
+    own = lambda: sk.solve_counts()['own']
+    o = own()
+    b1 = _bound(sk, e, iref, tol)
+    assert own() == o + 1 and np.isfinite(b1)
+    assert _bound(sk, e, iref, tol) == b1 and own() == o + 1
+    sk.solve(J2, b, None)
+    o = own()
+    b2 = _bound(sk, e, iref, tol)
+    assert own() == o + 1 and b2 != b1
+    fresh = _solver(c)
+    fresh.solve(J2, b, None)
+    assert _bound_rows(fresh, c, rows) == 1 and _bound(fresh, e, iref, tol) == b2
+    hits = sk.kept_counts()['hits']
+    sk.solve(J1, b, None)
+    assert sk.kept_counts()['hits'] == hits + 1
+    o = own()
+    assert _bound(sk, e, iref, tol) == b1 and own() == o
+
+
+@pytest.mark.parametrize('c_on', [True, False], ids=['c', 'python'])
+def test_a_grid_run_skipping_on_the_bound_is_its_run(c_on, monkeypatch):
+    """THE BOUND on the grid's run (the reduction; the affine step's tests on
+    its factors): the run with it off byte for byte -- answers, steps,
+    factors, kept counts -- the C loop's tests that skipped their solve on
+    it counted, some and not all; the Python loop's none, its run the C
+    loop's."""
+    from pycircuit.circuit import _tran_lte_c
+    monkeypatch.setattr(_tran_lte_c, 'BOUND', False)
+    off = _run(True, c_on, monkeypatch)
+    monkeypatch.setattr(_tran_lte_c, 'BOUND', True)
+    on = _run(True, c_on, monkeypatch)
+    assert on[1:4] == off[1:4] and on[5] == off[5], (on[2:4], off[2:4], on[5], off[5])
+    d = on[4]
+    assert 'loop_c:lte_bounded' not in off[4], off[4]
+    if c_on:
+        assert 0 < d.get('loop_c:lte_bounded', 0) < d.get('loop_c:affine_lte', 0), d
+        python = _run(True, False, monkeypatch)
+        assert python[1:3] == on[1:3], (python[2], on[2])
+    else:
+        assert 'loop_c:lte_bounded' not in d, d
+
+
+def test_the_bound_is_not_where_the_solver_or_the_family_is_not_its(monkeypatch):
+    """No test skips on the bound where the run is on KLU (below the
+    threshold, the first iterate taken) or the method is a stage method."""
+    from pycircuit.circuit.integrator import TRBDF2Integrator
+    klu = _run(False, True, monkeypatch, linear_newton=True)
+    assert not klu[3][0] and 'loop_c:lte_bounded' not in klu[4], klu[4]
+    st = _run(True, True, monkeypatch, integrator=TRBDF2Integrator())
+    assert 'loop_c:lte_bounded' not in st[4], st[4]
+
+
+def test_the_law_decides_as_at_no_error_under_the_bounds_threshold():
+    """THE BOUND's threshold (loop.c `law_free`): t = 0.9^p / growth^p, or
+    0.9^p (h / max_step)^p where larger -- the C law at any error up to three
+    quarters of it decides as at none (accepted, the same next step), over
+    orders, steps and caps; just above t it does not."""
+    from pycircuit.circuit import _tran_ctrl_c
+    from pycircuit.circuit import stepcontroller as sc
+    mg = sc.MAX_GROWTH_RATIO
+    for p in (2.0, 3.0):
+        for h in (1e-14, 3.3e-12, 1e-11):
+            for cap in (h, 1.3 * h, 1.9 * h, 2.0 * h, 5.0 * h, float('inf')):
+                t = max(0.9 ** p / mg ** p, 0.9 ** p * (h / cap) ** p)
+                zero = _tran_ctrl_c.evaluate(0.0, p, h, cap, 0, 'measured')[:2]
+                assert zero[0]
+                for f in (1e-9, 0.1, 0.5, 0.75):
+                    assert _tran_ctrl_c.evaluate(f * t, p, h, cap, 0, 'measured')[:2] == zero, (p, h, cap, f)
+                assert _tran_ctrl_c.evaluate(1.01 * t, p, h, cap, 0, 'measured')[:2] != zero, (p, h, cap)
+
+
+def test_the_loops_threshold_is_the_laws(monkeypatch):
+    """loop.c's `law_free` on the grid's run: the last attempt's `skip_below`
+    half the threshold of its order, step and cap (as the law's test above
+    states it), and the law at one and a half times it decides as at no
+    error."""
+    from pycircuit.circuit import _tran_ctrl_c, _tran_loop_c, _tran_lte_c
+    from pycircuit.circuit import stepcontroller as sc
+    got = {}
+    real = _tran_loop_c._bind_judge
+
+    def spy(run, tr, n, judge):
+        got['run'] = run
+        return real(run, tr, n, judge)
+    monkeypatch.setattr(_tran_loop_c, '_bind_judge', spy)
+    on = _run(True, True, monkeypatch)
+    assert on[4].get('loop_c:lte_bounded', 0) > 0
+    s, le = got['run'].s, got['run'].lte.s
+    p = 2.0 if le.formula == _tran_lte_c._CODES['LTE_FORMULA_EULER'] else 3.0
+    h, cap, mg = float(le.h1), float(s.max_step), sc.MAX_GROWTH_RATIO
+    t = max(0.9 ** p / mg ** p, 0.9 ** p * (h / cap) ** p)
+    assert le.skip_below == 0.5 * t, (le.skip_below, t, h, cap)
+    zero = _tran_ctrl_c.evaluate(0.0, p, h, cap, 0, 'measured')[:2]
+    assert _tran_ctrl_c.evaluate(1.5 * le.skip_below, p, h, cap, 0, 'measured')[:2] == zero
+
+
+def test_the_error_test_skips_where_its_bound_is_at_most_skip_below(monkeypatch):
+    """lte.c's THE BOUND on the C loop's own state after the grid's run (its
+    last attempt, the factors in hand): asked with no limit it skips, `err`
+    its bound B; at `skip_below` B it skips; just under B it solves, `err`
+    the test's own, at most B; on the early abort's call (`lu_quiet`) and
+    with no `skip_below`, never."""
+    from pycircuit.circuit import _tran_loop_c, _tran_lte_c
+    got = {}
+    real = _tran_loop_c._bind_judge
+
+    def spy(run, tr, n, judge):
+        got['run'], got['tr'] = run, tr
+        return real(run, tr, n, judge)
+    monkeypatch.setattr(_tran_loop_c, '_bind_judge', spy)
+    assert _run(True, True, monkeypatch)[4].get('loop_c:lte_bounded', 0) > 0
+    _ffi, cfn, _dgesv = _tran_lte_c.driver()
+    le = got['run'].lte.s
+    assert le.bound_fn and le.bound_solve == le.lu_klu_solve
+
+    def call(skip_below, quiet=0):
+        le.lu_mode, le.lu_quiet, le.skip_below = _tran_lte_c._CODES['LTE_LU_KLU'], quiet, skip_below
+        st = cfn(le)
+        le.lu_mode = le.lu_quiet = 0
+        assert st == _tran_lte_c._CODES['LTE_DONE']
+        return int(le.bounded), float(le.err)
+    k, B = call(1e300)
+    assert k == 1 and 0.0 < B < 1e300
+    assert call(B) == (1, B)
+    k, err = call(B * (1.0 - 1e-12))
+    assert k == 0 and err <= B
+    assert call(0.0) == (0, err) and call(1e300, quiet=1)[0] == 0
