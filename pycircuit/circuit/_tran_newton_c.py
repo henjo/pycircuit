@@ -456,7 +456,7 @@ def _first_choice(ls, m):
     ch = ls.choose_on_structure(m)
     if ch is not None and ch is not ls._dense:
         try:
-            ch._analysed()
+            ch._analysis_begun()    # (a reduction's CHOLMOD analysis may go on ahead)
         except np.linalg.LinAlgError:
             return None
     return ch

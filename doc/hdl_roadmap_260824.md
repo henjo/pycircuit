@@ -19016,3 +19016,58 @@ B B V): **the DC 3t 35.4 / 35.2 -> 31.8 / 31.9 s (saved 3.6 / 3.3 s, line 1.5), 
 DC's peak +1.24 / +0.45 % (3t; line 4.2), the run's and the import's within +0.21 %; the import and the transient
 unchanged within the runs' spread.  On the unprofiled timeline before the census: the solver made at 1.0 s (3t) and
 1.8 s (6t) instead of 3.6 and 6.3 s, the dissection waited for 3.6 / 4.1 s of its 6.8 / 8.9.
+
+## 2026-12-04 — 379. TS: the transient's set-up -- CHOLMOD's analysis of the reduction on a second thread, the error test's set-up passes by arrays; every byte the same
+
+**Why**  Plan 261 L59 timed a 20 ps transient's start after import and DC (fa7399ea): 3t's CHOLMOD analysis of K' 6.7
+s (CHOLMOD's default running METIS) made in the solver's constructor while the stepping loop is built, then the first
+attempt's core build (1.5 s) before the first factorization; 6t's analysis 0.9 s (AMD) before a 2.7 s build.  The
+error test's set-up (`_lte_charge`) 1.2 / 2.7 s profiled, its `capacitive_loop_currents` a Python union-find over 1.5 M
+nodes.  Offered at ~3 s a grid with the analysis's split the riskier half; Andreas first stopped the byte-identical
+work, then, shown the decision again, chose "Both parts".  The lines (tc/plan_l59_ts.md) before the prototype: the
+gold decks, a 20 ps transient saved >= 1.2 s (3t) and >= 0.8 s (6t) in both pairs (the 10 ns census's transient spreads
++-3-5 s: it cannot resolve this), the census's bytes and memory.
+
+**What.**  THE ANALYSIS IN TWO (`_cholklu`): `ck_pattern` -- the rows' kinds checked against the pattern, the maps and
+K' -- and `ck_order`, CHOLMOD's analysis of K' into the same struct; `ck_analyze` both, unchanged.  THE ANALYSIS AHEAD
+(`StructuralKLU`): a reduction's solver begins its analysis (`_analysis_begun`): the pattern at once (a pattern not a
+grid's: KLU, as before), CHOLMOD's analysis on a second thread (`CFUNCTYPE`: the GIL released); every read of the
+symbolic waits for it -- `_symbolic` is a property, through which the C units bind the pointer (the same struct,
+filled) -- `keep_factors` and `own` set when it is joined (`_ck_join`); the choices (`_packed.choice`,
+`_tran_newton_c._first_choice`) begin the analysis rather than wait; `_factor` reads the symbolic before it looks up
+its entry; the C loop's entry tests the numeric before the symbolic (no numeric: no wait).  ⚠ Where CHOLMOD's
+analysis itself fails (out of memory) the first read RAISES `MemoryError` instead of falling back to KLU: a caller
+may already hold the reduction's entries (found by the fallback's test crashing the process: `self._lib.klu_factor`
+is looked up before its arguments run the join); with `PYCIRCUIT_CHOLMOD_AHEAD=0` the analysis is made whole and
+falls back as before.  The error test's set-up: `capacitive_loop_currents`' groups by the couplings' connected
+components (`_tran_branch._components`; a group's name is never read), `_lte_charge`'s branch ends by name
+(`_branch_ends`) where every node and end is exactly a `Node` with a `str` name.  `_paths`: `solver.analysis:ahead`,
+`solver.cholmod:analysis_failed`.
+
+**Tests.**  test_cholklu (+4): the analysis ahead the analysis made whole (its statistics, a solve to the bit); a read
+while it runs waits (slowed); a failure ahead raises where read, the whole one still falls back to KLU; the grid's
+run on the ladder (its kept factors set while the analysis runs) the same with the analysis ahead and whole -- answers,
+steps, counts, kept factors, solves, rungs -- with the C and with the Python.  test_tran_setup (new, 2): the capacitive
+loops against the union-find on 300 drawn C; the branch ends against the `Node`-keyed comprehension (a name twice,
+equal `Node`s, a global, an end not there, a branch without ends, a subclass, a `str` end).  Bitten, each alone: 9 of
+9 caught (the ordering never made, a read not waiting, keep and own not set at the join, the switch off still ahead, a
+failure not raised, a failure taken for success, the loops' groups self-joined, an end's first place, a non-`Node`
+end by name).  Pinned pairs re-recorded after their twins: the stepping loop and its C (the entry's test reordered),
+the Newton solve and its C and the PCNR DC solve and its C (`StructuralKLU._factor` on their reference side).  The
+suite 7 200 passed, 10 skipped, 3 xfailed (DS's 7 193 and the 7 new).
+
+**Measured** (plan L59, 2026-12-04; p261/l59; B = fa7399ea, V = the build).
+
+The 27 gold decks, a warm round and three interleaved: every digest, step, rejection and Newton count the same;
+summed V / B (median of the rounds) the deck default 0.9997, Radau 0.9986 (line 1.01); no deck of >= 0.2 s above
+1.05.
+
+The set-up, a 20 ps transient after import and DC (t20.py; pinned 0-15, quiet-gated; 3t B V V B, 6t V B B V): **3t
+23.03 / 23.06 -> 21.25 / 21.31 s (saved 1.78 / 1.75 s, line 1.2), 6t 20.16 / 20.18 -> 19.21 / 19.24 s (saved 0.95 /
+0.94 s, line 0.8)**; the end state's digest and steps the base's.
+
+The census pairs (13 GB scope, perf stat; no suspend, no OOM, no error): every run's digests, steps, factorizations,
+kept hits and fallbacks the census's; the peaks within +0.38 % (3t's run; line 1).  The 10 ns transient recorded, no
+line: 3t B 175.0 / 170.0, V 172.8 / 169.9 s; 6t B 189.7 / 188.8, V 197.3 / 192.7 s -- checked: the build's 6t run with
+the analysis ahead off and on, interleaved (0 1 1 0), 192.2 / 192.5 / 190.0 / 189.9 s, the same digest: the census's
+gap is the runs' spread (the same code 189.9-197.3 s), not the thread's.

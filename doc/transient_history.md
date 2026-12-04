@@ -7034,3 +7034,21 @@ ordering, taken when the analysis asks for it.  Every result is the
 same: the 27 gold decks, the 356 imported circuits and the IBM
 simulations to the bit.  The DC: ibmpg6t 25.9 -> 20.6 s, ibmpg3t 35.3
 -> 31.9 s.
+
+## TS: the transient's set-up (2026-12-04)
+
+### `_cholklu`'s `ck_pattern` / `ck_order` (THE ANALYSIS IN TWO), `StructuralKLU._analysis_begun` / `_ck_join` / `_symbolic` (THE ANALYSIS AHEAD), `capacitive_loop_currents`, `_branch_ends`
+
+2026-12-04 (`doc/hdl_roadmap_260824.md`, 379).  A large grid's transient
+started by analysing its reduced matrix for CHOLMOD -- 6.7 s on
+ibmpg3t, whose matrix needs METIS -- before anything else could go on,
+though only the pattern check decides how the run will step.  The check
+is now made at once and CHOLMOD's ordering on a second thread, while the
+run builds its assembly core; anything that reads the solver's analysis
+waits for it, so every factorization sees the finished one.  Two Python
+passes of the error test's set-up were made array operations.  The
+results are the same to the bit: the gold decks and the IBM runs.  The
+set-up of a short transient: ibmpg3t 23.0 -> 21.3 s, ibmpg6t 20.2 ->
+19.2 s.  One behaviour changed: if CHOLMOD's analysis itself fails (out
+of memory) the run now stops with `MemoryError` where it used to fall
+back to KLU; `PYCIRCUIT_CHOLMOD_AHEAD=0` restores the old path.

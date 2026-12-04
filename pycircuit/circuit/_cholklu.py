@@ -134,6 +134,10 @@ from pycircuit.circuit import _blas, _cbuild, simwarnings
 ENABLED = os.environ.get('PYCIRCUIT_CHOLMOD', '1') != '0'
 #: THE OWN SOLVE (the module's note) in place of `cholmod_solve`
 OWN_SOLVE = os.environ.get('PYCIRCUIT_CHOLMOD_OWN_SOLVE', '1') != '0'
+#: THE ANALYSIS AHEAD (`StructuralKLU`'s): CHOLMOD's analysis of K' on a
+#: second thread once the pattern is checked (`pattern`, then `order`), the
+#: symbolic's every reader waiting for it; off: `analyze` whole
+AHEAD = os.environ.get('PYCIRCUIT_CHOLMOD_AHEAD', '1') != '0'
 #: the unknowns from which a linear grid's transient matrix is CHOLMOD's (a
 #: 10 ns transient against KLU's: ibmpg1t's 25 850 unknowns 0.625x the time,
 #: ibmpg2t's 164 478 0.157x -- the kept factors, which KLU's run has none of;
@@ -426,12 +430,15 @@ static int ck_free_symbolic(void **ps, void *common)
     return 1;
 }
 
-/* the reduction's classification of the rows `kind` (0 node, 1 V branch, 2 L
-   branch) checked against the pattern, its maps, K' and CHOLMOD's analysis;
-   NULL where the pattern is not a linear grid's (a V coupling more than its
-   one node or another branch, a node fixed twice, an L touching another
-   branch or more than two nodes) or CHOLMOD is missing */
-static void *ck_analyze(int m_, const int32_t *Ap, const int32_t *Ai, const int32_t *kind,
+/* THE ANALYSIS IN TWO: `ck_pattern` -- the reduction's classification of the
+   rows `kind` (0 node, 1 V branch, 2 L branch) checked against the pattern,
+   its maps and K', CHOLMOD's analysis not yet made (`Lsym` NULL); NULL where
+   the pattern is not a linear grid's (a V coupling more than its one node or
+   another branch, a node fixed twice, an L touching another branch or more
+   than two nodes) or CHOLMOD is missing -- and `ck_order`, CHOLMOD's analysis
+   of K' into the same struct (1, or 0: it failed); `ck_analyze` both, the
+   struct freed where the second fails */
+static void *ck_pattern(int m_, const int32_t *Ap, const int32_t *Ai, const int32_t *kind,
                         long rg_off)
 {
     long m = m_, c, r, k, nnz = Ap[m_], nf = 0, nv = 0, nl = 0, npair = 0, j;
@@ -584,19 +591,6 @@ static void *ck_analyze(int m_, const int32_t *Ap, const int32_t *Ai, const int3
         s->l_k22[k] = b >= 0 ? ck_kpos(s, b, b) : -1;
         s->l_k12[k] = (a >= 0 && b >= 0) ? ck_kpos(s, a < b ? a : b, a > b ? a : b) : -1;
     }
-    /* CHOLMOD's analysis of K' (its pattern; the values come with a factor) */
-    {
-        cholmod_sparse *K;
-        s->cm.supernodal = CHOLMOD_SUPERNODAL;
-        K = C_.asp((size_t) nf, (size_t) nf, (size_t) s->nk, 1, 1, 1, CHOLMOD_REAL, &s->cm);
-        if (!K) goto fail;
-        memcpy(K->p, s->Kp, (size_t) (nf + 1) * sizeof(int32_t));
-        memcpy(K->i, s->Ki, (size_t) s->nk * sizeof(int32_t));
-        for (p = 0; p < s->nk; p++) ((double *) K->x)[p] = 1.0;
-        s->Lsym = C_.an(K, &s->cm);
-        C_.fsp(&K, &s->cm);
-        if (!s->Lsym) goto fail;
-    }
     return s;
 fail:
     free(pairs); free(key);
@@ -605,6 +599,36 @@ fail:
         ck_free_symbolic(&v, NULL);
     }
     return NULL;
+}
+
+/* CHOLMOD's analysis of K' (its pattern; the values come with a factor) into
+   `ck_pattern`'s struct: 1, or 0 (no memory, or the analysis failed) */
+static int ck_order(void *sym)
+{
+    ck_sym *s = (ck_sym *) sym;
+    cholmod_sparse *K;
+    long p;
+    if (!s) return 0;
+    s->cm.supernodal = CHOLMOD_SUPERNODAL;
+    K = C_.asp((size_t) s->nf, (size_t) s->nf, (size_t) s->nk, 1, 1, 1, CHOLMOD_REAL, &s->cm);
+    if (!K) return 0;
+    memcpy(K->p, s->Kp, (size_t) (s->nf + 1) * sizeof(int32_t));
+    memcpy(K->i, s->Ki, (size_t) s->nk * sizeof(int32_t));
+    for (p = 0; p < s->nk; p++) ((double *) K->x)[p] = 1.0;
+    s->Lsym = C_.an(K, &s->cm);
+    C_.fsp(&K, &s->cm);
+    return s->Lsym != NULL;
+}
+
+static void *ck_analyze(int m_, const int32_t *Ap, const int32_t *Ai, const int32_t *kind,
+                        long rg_off)
+{
+    void *s = ck_pattern(m_, Ap, Ai, kind, rg_off);
+    if (s && !ck_order(s)) {
+        ck_free_symbolic(&s, NULL);
+        return NULL;
+    }
+    return s;
 }
 
 /* THE KEPT FACTORS: the slots freed (L's values by CHOLMOD's allocator, which
@@ -1532,6 +1556,8 @@ void *pcx_cholklu(int which)
     case 13: return (void *) ck_tag_find;
     case 14: return (void *) ck_tag_set;
     case 15: return (void *) ck_tag_clear;
+    case 16: return (void *) ck_pattern;
+    case 17: return (void *) ck_order;
     }
     return NULL;
 }
@@ -1581,6 +1607,11 @@ class _Lib:
         ## THE KEPT KEYS: the addresses of `ck_tag_find`, `ck_tag_set` and
         ## `ck_tag_clear`, which the C Newton calls (csrc/newton.h)
         self.tags = tuple(int(ffi.cast('uintptr_t', entry(k))) for k in (13, 14, 15))
+        ## THE ANALYSIS IN TWO: `pattern(m, Ap, Ai, kind, rg_off)` the symbolic
+        ## without CHOLMOD's analysis, `order(sym)` that analysis into it (1,
+        ## or 0); `analyze` both
+        self.pattern = fn(16, vp, ct.c_int, ip, ip, ip, ct.c_long)
+        self.order = fn(17, ct.c_int, vp)
         self.klu_defaults = klu.klu_defaults
 
 

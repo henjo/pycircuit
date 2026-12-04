@@ -129,6 +129,32 @@ def _node_couplings(C, nn, cir=None):
     return r[on], c[on]
 
 
+def _branch_ends(nodes, branches):
+    """Each branch's `(plus, minus)` places in `nodes` -- a node's last place,
+    as a `Node`-keyed map of them finds it -- or None where an end is not
+    among them or a branch has none.  By name (no Python `__hash__` call a
+    node) where every node and end is exactly a `Node` with a `str` name."""
+    from pycircuit.circuit.circuit import Node
+    if set(map(type, nodes)) <= {Node}:
+        names = [nd.name for nd in nodes]
+        if set(map(type, names)) <= {str}:
+            try:
+                pm = [(b.plus, b.minus) for b in branches]
+            except AttributeError:
+                return None
+            if all(type(p) is Node and type(q) is Node for p, q in pm):
+                last = dict(zip(names, range(len(names))))
+                try:
+                    return [(last[p.name], last[q.name]) for p, q in pm]
+                except KeyError:
+                    return None
+    index = {node: i for i, node in enumerate(nodes)}
+    try:
+        return [(index[b.plus], index[b.minus]) for b in branches]
+    except (KeyError, AttributeError):
+        return None
+
+
 def capacitive_loop_currents(C, nn, ends, cir=None):
     """Per unknown of `C`'s circuit, True on the currents MNA's index 2 comes
     from: a branch current no charge depends on (`_charge_free`) whose ends
@@ -139,20 +165,13 @@ def capacitive_loop_currents(C, nn, ends, cir=None):
     step integrates.  A branch with both ends on one node closes nothing.
     `cir`: the circuit whose stamp plan made `C`, where known -- its
     couplings read at the plan's positions (`_node_couplings`)."""
+    from pycircuit.circuit._tran_branch import _components
     out = np.zeros(C.shape[0], dtype=bool)
-    root = list(range(nn))
-
-    def find(a):
-        while root[a] != a:
-            root[a] = root[root[a]]
-            a = root[a]
-        return a
-
+    ## (the groups the couplings join: the connected components -- a group's
+    ## name is never read, only which nodes share one)
     ii, jj = _node_couplings(C, nn, cir)
-    for a, b in zip(ii.tolist(), jj.tolist()):
-        ra, rb = find(a), find(b)
-        if ra != rb:
-            root[ra] = rb
+    group = _components(nn, ii, jj)[1].tolist()
+    find = group.__getitem__
     ## (each current an edge between the groups the couplings join: one
     ## whose ends are one group closes a loop alone, the others where they
     ## lie on a cycle of those edges)
@@ -598,11 +617,7 @@ class _RunHistory:
         rows = None
         if n > nn:
             C = self._generic_C()
-            index = {node: i for i, node in enumerate(self.cir.nodes)}
-            try:
-                ends = [(index[b.plus], index[b.minus]) for b in self.cir.branches]
-            except (KeyError, AttributeError):
-                ends = None
+            ends = _branch_ends(self.cir.nodes, self.cir.branches)
             if C is not None and ends is not None:
                 rows = capacitive_loop_currents(C, nn, ends, self.cir)
                 if not rows.any():

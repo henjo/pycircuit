@@ -35,6 +35,7 @@ import importlib.machinery
 import importlib.util
 import os
 import sys
+import threading
 from abc import ABC, abstractmethod
 
 import numpy
@@ -1100,7 +1101,7 @@ class StructuralKLU(KLUSolver):
             if lib is not None:
                 self._klu_lib, self._lib = self._lib, lib
                 self._ck_kind = numpy.ascontiguousarray(cholmod, dtype=numpy.int32)
-                self._analysed()
+                self._analysis_begun()
 
     @property
     def reused(self):
@@ -1241,23 +1242,88 @@ class StructuralKLU(KLUSolver):
             self._fb = self._fallback()
         return self._fb
 
-    def _analysed(self):
+    ## THE ANALYSIS AHEAD (the reduction's, `_cholklu`'s THE ANALYSIS IN TWO):
+    ## the pattern's check and K' made at once, CHOLMOD's analysis of K' on a
+    ## second thread (the GIL released), every read of the symbolic waiting
+    ## for it (`_symbolic`: the C units bind the pointer through it -- the
+    ## same struct, filled), `keep_factors` and `own` (they write it) set
+    ## when it is joined (`_ck_join`).  ⚠ WHERE CHOLMOD'S ANALYSIS ITSELF
+    ## FAILS (out of memory) the read RAISES `MemoryError`: the solver cannot
+    ## fall back to KLU there -- a caller may hold the reduction's entries
+    ## (`self._lib.klu_factor` is looked up before its arguments are read,
+    ## and the C units bind both); analysed whole (`_cholklu.AHEAD` off) it
+    ## falls back as before.
+    @property
+    def _symbolic(self):
+        if self.__dict__.get('_ck_pending') is not None:
+            self._ck_join()
+        return self.__dict__.get('_sym')
+
+    @_symbolic.setter
+    def _symbolic(self, sym):
+        self.__dict__['_sym'] = sym
+
+    def _ck_join(self):
+        """CHOLMOD's analysis begun ahead (`_analysis_begun`), waited for:
+        the kept factors and the own solve set on it -- or, where it failed,
+        the struct freed and `MemoryError` raised (THE ANALYSIS AHEAD)."""
         ctypes = self._ct
-        if self._symbolic is None and self._ck_kind is not None:
-            from pycircuit.circuit import _klu_order, _paths
+        th, box = self.__dict__.pop('_ck_pending')
+        th.join()
+        sym = self.__dict__['_sym']
+        if box and box[0] == 1:
+            self._lib.keep(ctypes.c_void_p(sym), *self._ck_keep)
+            self._lib.own(ctypes.c_void_p(sym), int(self._ck_own))
+            return
+        from pycircuit.circuit import _paths
+        self._lib.klu_free_symbolic(ctypes.byref(ctypes.c_void_p(sym)), ctypes.byref(self._common))
+        self.__dict__['_sym'] = None
+        self.analyses -= 1
+        _paths.COUNTS['solver.cholmod:analysis_failed'] += 1
+        raise MemoryError("CHOLMOD could not analyse the reduction's matrix K' (out of memory?)")
+
+    def _analysed(self):
+        """The symbolic, made and waited for (`_analysis_begun`)."""
+        self._analysis_begun()
+        return self._symbolic
+
+    def _analysis_begun(self):
+        """THE ANALYSIS BEGUN: KLU's made; the reduction's pattern checked and
+        K' made, CHOLMOD's analysis of it begun on a second thread (THE
+        ANALYSIS AHEAD) -- a pattern not a grid's falling back to KLU, as
+        before.  Nothing where begun already."""
+        ctypes = self._ct
+        if self.__dict__.get('_sym') is None and self._ck_kind is not None:
+            from pycircuit.circuit import _cholklu, _klu_order, _paths
             off = _klu_order.rgrowth_offset()
-            sym = self._lib.analyze(self.m, self._ptr(self.Ap, ctypes.c_int),
-                                    self._ptr(self.Ai, ctypes.c_int),
-                                    self._ptr(self._ck_kind, ctypes.c_int), -1 if off is None else off)
-            if sym:
+            whole = not _cholklu.AHEAD
+            sym = (self._lib.analyze if whole else self._lib.pattern)(
+                self.m, self._ptr(self.Ap, ctypes.c_int), self._ptr(self.Ai, ctypes.c_int),
+                self._ptr(self._ck_kind, ctypes.c_int), -1 if off is None else off)
+            if sym and whole:
                 self.analyses += 1
-                self._symbolic = sym
+                self.__dict__['_sym'] = sym
                 self._lib.keep(ctypes.c_void_p(sym), *self._ck_keep)
                 self._lib.own(ctypes.c_void_p(sym), int(self._ck_own))
-                return sym
+                return
+            if sym:
+                self.analyses += 1
+                self.__dict__['_sym'] = sym
+                box, order = [], self._lib.order
+
+                def run():
+                    try:
+                        box.append(int(order(ctypes.c_void_p(sym))))
+                    except BaseException:       # noqa: BLE001 -- joined as a failed analysis
+                        box.append(0)
+                th = threading.Thread(target=run, name='pcx-cholmod-analysis', daemon=True)
+                self.__dict__['_ck_pending'] = (th, box)
+                th.start()
+                _paths.COUNTS['solver.analysis:ahead'] += 1
+                return
             _paths.COUNTS['solver.cholmod:pattern'] += 1
             self._lib, self._ck_kind = self._klu_lib, None
-        if self._symbolic is None:
+        if self.__dict__.get('_sym') is None:
             sym = self._lib.klu_analyze(
                 self.m, self._ptr(self.Ap, ctypes.c_int), self._ptr(self.Ai, ctypes.c_int),
                 ctypes.byref(self._common))
@@ -1273,7 +1339,6 @@ class StructuralKLU(KLUSolver):
                                             ctypes.byref(self._common))
                 sym = got
             self._symbolic = sym
-        return self._symbolic
 
     def _order_tried(self, sym):
         """The symbolic to keep in place of KLU's own `sym`, or None
@@ -1291,9 +1356,10 @@ class StructuralKLU(KLUSolver):
 
     def _factor(self, Ax):
         ctypes = self._ct
+        sym = self._analysed()      # (first: the library settled before its entry is looked up)
         num = self._lib.klu_factor(
             self._ptr(self.Ap, ctypes.c_int), self._ptr(self.Ai, ctypes.c_int),
-            self._ptr(Ax, ctypes.c_double), ctypes.c_void_p(self._analysed()),
+            self._ptr(Ax, ctypes.c_double), ctypes.c_void_p(sym),
             ctypes.byref(self._common))
         if not num:
             raise numpy.linalg.LinAlgError('Singular matrix')
@@ -1338,8 +1404,9 @@ class StructuralKLU(KLUSolver):
         self._ck_keep = (max(int(keep), 1), float(max_bytes),
                          0.0 if limit is None else max(float(limit), 1.0),
                          float(_cholklu.KEEP_MARGIN if margin is None else margin))
-        if self._symbolic is not None:
-            self._lib.keep(self._ct.c_void_p(self._symbolic), *self._ck_keep)
+        ## (CHOLMOD's analysis still on its thread: set when it is joined)
+        if self.__dict__.get('_ck_pending') is None and self.__dict__.get('_sym') is not None:
+            self._lib.keep(self._ct.c_void_p(self.__dict__['_sym']), *self._ck_keep)
 
     def kept_counts(self):
         """THE KEPT FACTORS' counts over the run's numeric and the chord's:

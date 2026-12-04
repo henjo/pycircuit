@@ -1520,3 +1520,104 @@ def test_the_kept_keys_are_held_while_nothing_moved_since_the_last_entry(monkeyp
     tr._newton_c = other
     assert hold(loop) == 0 and hold(loop) == 1
     assert hold(types.SimpleNamespace(c=_tran_loop_c.LoopState())) == 0
+
+
+def _info(sk):
+    out = (ctypes.c_double * 7)()
+    sk._lib.info(ctypes.c_void_p(sk._symbolic), out)
+    return list(out)
+
+
+def test_the_analysis_ahead_is_the_analysis_made_whole(monkeypatch):
+    """THE ANALYSIS AHEAD: a reduction's solver checks the pattern at once and
+    makes CHOLMOD's analysis of K' on a second thread (`_ck_pending`); a read
+    of its symbolic waits for it -- the same analysis (its statistics), the
+    same solve to the bit, as one made whole (`_cholklu.AHEAD` off)."""
+    c = _grid(16, 16)
+    A, _iref = _matrix(c, 1e-11)
+    b = np.arange(A.shape[0], dtype=float) - 3.0
+    before = _paths.snapshot()
+    ahead = _solver(c)
+    assert ahead.__dict__.get('_ck_pending') is not None and ahead.cholmod
+    assert _paths.since(before).get('solver.analysis:ahead') == 1
+    x1 = ahead.solve(A, b, numeric)
+    assert ahead.__dict__.get('_ck_pending') is None
+    monkeypatch.setattr(_cholklu, 'AHEAD', False)
+    before = _paths.snapshot()
+    whole = _solver(c)
+    assert whole.__dict__.get('_ck_pending') is None and whole.cholmod
+    assert 'solver.analysis:ahead' not in _paths.since(before)
+    x0 = whole.solve(A, b, numeric)
+    assert _info(ahead) == _info(whole)
+    assert np.asarray(x1).tobytes() == np.asarray(x0).tobytes()
+    assert ahead.analyses == whole.analyses == 1
+
+
+def test_a_symbolic_read_while_its_analysis_runs_waits(monkeypatch):
+    """CHOLMOD's analysis slowed on its thread, the symbolic read at once:
+    the read waits -- the analysis complete, the solve the whole one's."""
+    import time
+    c = _grid(16, 16)
+    A, _iref = _matrix(c, 1e-11)
+    b = np.ones(A.shape[0])
+    lib = _cholklu.library(linearsolver.KLUSolver()._lib)
+    real = lib.order
+
+    def slow(sym):
+        time.sleep(0.5)
+        return real(sym)
+    monkeypatch.setattr(lib, 'order', slow)
+    sk = _solver(c)
+    monkeypatch.setattr(lib, 'order', real)
+    info = _info(sk)
+    monkeypatch.setattr(_cholklu, 'AHEAD', False)
+    whole = _solver(c)
+    assert info == _info(whole)
+    assert np.asarray(sk.solve(A, b, numeric)).tobytes() == np.asarray(whole.solve(A, b, numeric)).tobytes()
+
+
+def test_an_analysis_failing_ahead_raises_where_read(monkeypatch):
+    """CHOLMOD's analysis failing on its thread (out of memory): where its
+    symbolic is first read -- a solve's factor here -- `MemoryError`, the
+    struct freed, its count; nothing falls back to KLU behind a caller that
+    may hold the reduction's entries.  Analysed whole (`AHEAD` off) the
+    failure falls back to KLU as before: KLU's answer."""
+    c = _grid(16, 16)
+    A, _iref = _matrix(c, 1e-11)
+    b = np.ones(A.shape[0])
+    lib = _cholklu.library(linearsolver.KLUSolver()._lib)
+    monkeypatch.setattr(lib, 'order', lambda sym: 0)
+    before = _paths.snapshot()
+    sk = _solver(c)
+    assert sk.cholmod
+    with pytest.raises(MemoryError, match='CHOLMOD could not analyse'):
+        sk.solve(A, b, numeric)
+    d = _paths.since(before)
+    assert d.get('solver.cholmod:analysis_failed') == 1 and sk.__dict__.get('_sym') is None, d
+    assert sk.analyses == 0 and sk.__dict__.get('_ck_pending') is None
+    monkeypatch.setattr(_cholklu, 'AHEAD', False)
+    monkeypatch.setattr(lib, 'analyze', lambda *a: None)
+    before = _paths.snapshot()
+    whole = _solver(c)
+    x = whole.solve(A, b, numeric)
+    assert not whole.cholmod and _paths.since(before).get('solver.cholmod:pattern') == 1
+    klu = _solver(c, plan=False)
+    assert np.asarray(x).tobytes() == np.asarray(klu.solve(A, b, numeric)).tobytes()
+
+
+@pytest.mark.parametrize('c_on', [True, False], ids=['c', 'python'])
+def test_a_grid_run_with_its_analysis_ahead_is_its_run(c_on, monkeypatch):
+    """The grid's run on the ladder (its kept factors set while the analysis
+    is still on its thread: applied when it is joined) with the analysis
+    ahead and made whole: the same answers, steps, counts, kept factors and
+    solves, the same rungs."""
+    ahead = _ladder_run(c_on, monkeypatch)
+    monkeypatch.undo()
+    monkeypatch.setattr(_cholklu, 'AHEAD', False)
+    whole = _ladder_run(c_on, monkeypatch)
+    a, w = ahead[0], whole[0]
+    assert a[1:4] == w[1:4] and a[5:] == w[5:], (a[2:4], w[2:4])
+    da, dw = dict(a[4]), dict(w[4])
+    assert da.pop('solver.analysis:ahead', 0) >= 1 and 'solver.analysis:ahead' not in dw
+    assert da == dw
+    assert np.array_equal(ahead[1], whole[1]) and ahead[4] == whole[4]

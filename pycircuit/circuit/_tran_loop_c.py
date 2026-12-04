@@ -642,7 +642,7 @@ def _judge(loop, tr, O, n):
         ## while it is still missing hands back: loop.c's `error_test`)
         rec = tr.__dict__.get('_newton_c')
         waits = tr.__dict__.get('_lte_seed') and rec is not None and rec.s.chord
-        if not sk._symbolic or not (sk._numeric or waits):
+        if not (sk._numeric or waits) or not sk._symbolic:    # (no numeric: no wait for the analysis)
             return 'sparse'
     return (ctrl, rset, sk, mask, charge)
 

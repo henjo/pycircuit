@@ -1262,7 +1262,7 @@ PAIRS = {
 #: module as a script, after the twin was checked.
 RECORD = {
     'the controller law and its C': ('1524666662a6', '716b6f29ec13'),
-    'the stepping loop and its C': ('31357bd97386', '21ba95156b76'),
+'the stepping loop and its C': ('31357bd97386', 'b472bac73134'),
     'the predictor and its C': ('9e611c84de5a', '75ff231fe1f5'),
     'the branch screen and its C': ('ab462b53e8d9', 'c6a3d7888dea'),
     'the sources and their C': ('635a8af4da45', 'a677ad14e1f7'),
@@ -1275,10 +1275,10 @@ RECORD = {
     'the sine and its scalar form': ('5096cada457f', '827ecf798b4d'),
     'the reduce and its small take': ('b7d4c26c7581', '41b65c2ead50'),
     'the insert and its small copy': ('8b4df58556f0', '4827f496e6dd'),
-    'the Newton solve and its C': ('af86cba036de', '4a64beca0c28'),
+    'the Newton solve and its C': ('4d633e64157b', '4a64beca0c28'),
     'the error test and its C': ('c0cae58efcea', '371d5eead954'),
     'the DC base solve and its C': ('593876e975ff', 'c7611bc2fa00'),
-    'the PCNR DC solve and its C': ('1620fe1991b0', 'e33d0998d86d'),
+    'the PCNR DC solve and its C': ('aad6a35fe27c', 'e33d0998d86d'),
     'the stage predictor and its multistep fast path': ('c010f907bf3e', '2820336205dd'),
     'the stepping loop and its unread Jacobian': ('a3f5170d1259', 'b36c7fbfc6e8'),
     "the printed passes and the class's kernel": ('e61140203114', '3372d6f113e4'),
