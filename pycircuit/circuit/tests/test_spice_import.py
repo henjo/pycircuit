@@ -13,7 +13,7 @@ import numpy as np
 import pytest
 
 from pycircuit._testing import benchdata
-from pycircuit.circuit import circuit, elements, elements_hdl, integrator
+from pycircuit.circuit import circuit, elements, elements_hdl, func, integrator
 from pycircuit.circuit.circuit import SubCircuit, gnd
 from pycircuit.circuit.dcanalysis import DC
 from pycircuit.circuit.spice_import import SpiceImportError, import_netlist
@@ -140,6 +140,29 @@ def test_the_ngspice_deck_written_back_reads_as_the_same_circuit(tmp_path):
     for a, b in zip(imp.elements, again.elements, strict=True):
         assert (a.cls, [names[n] for n in a.nodes], a.params) == (b.cls, b.nodes, b.params)
     assert [again.tran[k] for k in ('tstep', 'tstop', 'start')] == [1e-9, 40 * 1e-9, 'op']
+
+
+def test_the_written_deck_starts_an_exp_source_with_a_zero_delay_at_once(tmp_path):
+    """EXP's zero TD1 starts the source at t = 0 here (Xyce's reading; the
+    gold decks were made so) and holds it for TSTEP in ngspice, which reads
+    a zero as "not given": the written deck carries a TD1 ngspice keeps, and
+    that source is this one -- V1 at t = 0 and the same value to the bit at
+    every later time (on arom and rich3 the zero written as it stood made
+    ngspice simulate a supply 1 ns late)."""
+    imp = _import(tmp_path, 'title\nV1 a 0 EXP(0 4.5 0 1n 600n 1n)\nR1 a 0 1k\n.tran 1n 4n\n')
+    path = str(tmp_path / 'w.cir')
+    imp.write_ngspice(path)
+    with open(path) as fh:
+        (line,) = [ln for ln in fh if ln.lower().startswith('v1 ')]
+    td1 = float(line.split('exp(')[1].split()[2])
+    assert td1 != 0.0, line
+    (ours,) = [m for m in imp.elements if m.name == 'v1']
+    (back,) = [m for m in import_netlist(path, dialect='ngspice').elements if m.name == 'v1']
+    assert ours.params['td1'] == 0.0 and back.params['td1'] == td1
+    f = [func.Exp(*(m.params[k] for k in ('v1', 'v2', 'td1', 'tau1', 'td2', 'tau2')))
+         for m in (ours, back)]
+    for t in (0.0, 1e-20, 1e-15, 1e-12, 3.7e-10, 1e-9, 2.5e-9, 6e-7, 7e-7):
+        assert f[0].f(t) == f[1].f(t), t
 
 
 def _one(tmp_path, line, extra='', tran='.tran 1n 100n'):

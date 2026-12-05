@@ -17,7 +17,10 @@ K     `CoupledInductors`, replacing its two inductors
 V, I  `VS`, `IS` and the waveform sources, SPICE's defaults filled in
       from ``.tran`` (PULSE's TR and TF a zero or absent one TSTEP, PW
       and PER TSTOP; SIN's FREQ 1/TSTOP; EXP's TAU TSTEP and TD2
-      TD1 + TSTEP); the AC magnitude 0 unless ``AC`` is given; with a
+      TD1 + TSTEP -- but EXP's zero TD1 kept zero, as Xyce reads it, where
+      SPICE3 reads TSTEP: the gold decks were made so -- ngspice scores
+      rich3 90-95 against its gold with the delay, 0.01-2.1 without); the
+      AC magnitude 0 unless ``AC`` is given; with a
       waveform the DC value is the waveform's (SPICE's transient)
 G     `VCCS`, its control pins first
 D     `DiodeSpiceHdl`
@@ -268,7 +271,10 @@ class Imported:
         ngspice's output (``name#branch``).  A bulk import's banks are
         written from their arrays, after the elements, each element named
         by its kind, ``bank`` and its place (`_bank_lines`); a banked
-        element has no current to print."""
+        element has no current to print.  A source is written as this
+        circuit runs it: ngspice reads a zero in a field SPICE defaults as
+        "not given" (EXP's zero TD1 as TSTEP), so such a zero is written as
+        a value it keeps (`_source_spec`)."""
         nodes = _NameMap()
         lines, models = [f'* {self.netlist.title} -- flat, written by pycircuit', ''], {}
         names = _NameMap()
@@ -378,6 +384,17 @@ for _v, _i, _names in WAVES.values():
     _SOURCE_CLASSES[_v], _SOURCE_CLASSES[_i] = 'v', 'i'
 
 
+#: EXP's TD1 written for a zero one.  ngspice (SPICE3's `vsrcload.c`:
+#: ``coeffs[2] != 0.0 ? coeffs[2] : CKTstep``) reads a zero TD1 as TSTEP and
+#: holds the source at V1 that long; this circuit starts it at t = 0, as
+#: Xyce does.  At 1e-300 s the source is V1 at t = 0 and ``t - TD1 == t`` at
+#: every later time, so ngspice computes this circuit's values to the bit
+#: (it sets no breakpoint at an EXP's TD1).  Every other field SPICE defaults
+#: when zero (PULSE's TR, TF, PW, PER; SIN's FREQ; EXP's TAU1, TD2, TAU2) the
+#: importer has already filled from ``.tran``.
+_EXP_ZERO_TD1 = 1e-300
+
+
 def _source_spec(cls, p):
     pre = 'v' if _SOURCE_CLASSES[cls] == 'v' else 'i'
     out = f'dc {p[pre]!r} ac {p[pre + "ac"]!r}'
@@ -389,6 +406,8 @@ def _source_spec(cls, p):
         if cls in (v, i):
             vals = p['tvpairs'] if names is None else [
                 p[pre + k if k[0] in 'oa12' and len(k) == 1 else k] for k in names]
+            if wave == 'exp' and vals[2] == 0.0:
+                vals[2] = _EXP_ZERO_TD1
             out += f' {wave}(' + ' '.join(repr(x) for x in vals) + ')'
     return out
 

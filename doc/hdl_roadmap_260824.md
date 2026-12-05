@@ -19276,3 +19276,30 @@ thresholds; slowlatch's internal drain and source keep a non-negative capacitanc
 level 2; a level-3 drain at threshold) the capacitances are their limits; the voter25 pair's charge is its
 capacitance's to first order; the sliver bound 1.61 -> 1.51.  Bitten on ad79e850: 10 of 10 fail there, each for its
 own reason (steps of 0.23-0.56 that stay at a 50x finer grid, e1480's 0.39, -1.5e-15 F, the two ties, 1.608 > 1.51).
+
+## 2026-12-05 — 384. GW: the ngspice deck written back starts an EXP source with a zero delay at once, as this circuit does
+
+**Why.**  Plan 261 L66 GA (tc/plan_l66_ga.md; Andreas: "Go the accuracy path first then speed", then "Start as you
+recommend").  A census of the 27 benchmark decks four ways -- ours, ours under the Meyer mode, ngspice on our written
+deck, the local Xyce on the original deck scored against its own gold -- sorted the 30 failing gold columns by cause (21
+the charge-conserving gate charge against Meyer's capacitances, 5 Xyce against SPICE, 4 rich3, whose deck today's Xyce
+cannot run).  Two of the three-way checks were not comparing one circuit: arom's supply `exp(0 4.5 0 1n 600n 1n)` rose
+from t = 0 in ours and stayed at 0 V in ngspice (every node parted in the first 10 ps; ours against ngspice 4.0, both
+converged), and ngspice scored rich3's same supply 90-95 against the gold.  ngspice (SPICE3's `vsrcload.c`:177,
+`coeffs[2] != 0.0 ? coeffs[2] : CKTstep`) reads a zero TD1 as "not given", TSTEP; Xyce takes it as 0 (measured: a
+two-line deck in each), and so does our importer -- the gold decks were made so (with the delay ngspice scores rich3
+90-95 against the gold, without it 0.01-2.13).  `write_ngspice` wrote our zero verbatim.
+
+**What.**  `_source_spec` writes an EXP's zero TD1 as `_EXP_ZERO_TD1` = 1e-300 s: ngspice keeps it, the source is V1
+at t = 0 and `t - TD1 == t` at every later time (ngspice sets no breakpoint at an EXP's TD1), so ngspice computes this
+circuit's values to the bit.  Every other field SPICE defaults when zero (PULSE's TR, TF, PW, PER; SIN's FREQ; EXP's
+TAU1, TD2, TAU2) the importer fills from `.tran` before anything is written (the pulse banks too).  The importer's
+docstring names EXP's zero TD1 as Xyce's reading, not SPICE3's, with rich3 as the evidence.
+
+**Measured.**  The 27 decks written again: 25 files byte-identical to the old writer's, rich3's and arom's differing in
+their EXP line alone.  The census's ngspice column: rich3 against the gold 90-95 -> 0.01-2.13; arom, ours against
+ngspice, 4.03 -> 1.87 (the Meyer mode, ngspice given the same reading: 0.59).
+
+**Tests.**  test_spice_import: the written deck's EXP with a zero delay carries a TD1 ngspice keeps, and that source,
+read back, is this one -- V1 at t = 0 and the same value to the bit at nine times from 1e-20 s to 700 ns.  Bitten:
+with the writer's two lines out it fails (`assert 0.0 != 0.0`).
