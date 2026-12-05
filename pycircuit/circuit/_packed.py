@@ -1,13 +1,17 @@
 """THE PACKED LAYOUT: a matrix stored on the circuit's structural pattern --
 the places the stamp plan's G and C put values, and the diagonal -- from a
 size up (`PACKED_FROM`), for the analyses that take it (`scope`): the DC
-operating point and the multistep transient.  Below the size, and in every
-other analysis, the matrices stay dense n x n numpy, as they were.
+operating point and the multistep transient, where their linear solver
+solves on the pattern (`takes`).  Below the size, and in every other
+analysis, the matrices stay dense n x n numpy, as they were.
 
 WHY.  A dense n x n float64 is 8 n^2 bytes of address space: the IBM power
 grid ibmpg2t (164 898 unknowns) needs 217 GB for one, which the kernel will
 not map, and its DC and transient made about 25 of them.  On the pattern a
-matrix is its nonzeros' values (~1.1 M there).
+matrix is its nonzeros' values (~1.1 M there).  And from a few hundred
+unknowns a step that copies, adds and scales n x n matrices spends its
+time there: on the pattern the same values, at the cost of the nonzeros
+(`PACKED_FROM`'s measurements).
 
 THE MATRIX (`PatternMatrix`).  Its pattern (`Pattern`: n, the places in CSC
 order -- column by column, rows ascending) and its values.  Every
@@ -32,11 +36,28 @@ import threading
 import numpy as np
 
 #: the unknowns from which the DC and the multistep transient hold their
-#: matrices on the pattern (`scope`): above every circuit of the gate's
-#: size set (chains and meshes of 4 000 - 8 000) -- a gate forcing sets 0;
-#: the IBM grids from ibmpg1t (54 266) on, whose stepping in C runs faster
-#: on the pattern than on the dense layout, in a quarter of its memory
-PACKED_FROM = 32768
+#: matrices on the pattern (`scope`): where the dense layout's own solves
+#: are already KLU's on the structural pattern -- the operating point's
+#: on a matrix of `linearsolver.MIN_N_FOR_STRUCTURAL_KLU_OP_AND_STAGES`
+#: (150: the circuit's n less the reference's row and column; the
+#: multistep transient's from 40) -- so the pattern's KLU, which it takes
+#: at any size, rounds as they do; below, the operating point's dense LU
+#: is the answer, and KLU moves it (56 of the 117 benchmark runs below 150
+#: unknowns, a MOS chain of 150; the chain of 151 the same bytes).  Not
+#: where the dense layout's `AutoSolver` keeps dense LU above its fill
+#: (`max_fill`): such a matrix's answer moves at the rounding level.
+#: MEASURED (plan 261
+#: L66, the benchmark decks under both charge models and both methods and
+#: the size set, the 58 runs of 150 unknowns or more, this threshold against
+#: the dense layout forced, three pinned pairs, instructions read): every
+#: answer the dense layout's to the byte; the multistep runs 0.16-1.00x
+#: their dense time (the Meyer mode's gm19 32.4 -> 5.1 s, arom 15.3 ->
+#: 4.1 s; the conserving model's decks 0.84-0.96x; the 4 000-stage chain
+#: 0.85x), their Python stepping relieved of copying n x n matrices -- a
+#: run the C loop serves whole does not move (pchain 1.00x); Radau's,
+#: whose transient stays dense, 0.99-1.01x (instructions 0.99-1.00x); all
+#: 58 together 602 -> 552 s -- a gate forcing sets 0
+PACKED_FROM = 151
 
 #: the unknowns below which `to_dense` makes a dense copy (a fallback no
 #: packed form exists for, on a small circuit); from here it raises
@@ -63,6 +84,19 @@ class scope:
     def __exit__(self, *exc):
         _SCOPE.stack.pop()
         return False
+
+
+def takes(solver):
+    """Whether an analysis's linear solver (its `linearsolver`) solves on
+    the pattern, so its run may take the layout: the default (None: the
+    `AutoSolver`, KLU on the structure where `PACKED_FROM` counts) or a
+    given `AutoSolver` or `StructuralKLU`.  A given `DenseSolver`,
+    `SuperLUSolver` or `KLUSolver` solves an n x n array: its runs keep the
+    dense layout at any size."""
+    if solver is None:
+        return True
+    from pycircuit.circuit import linearsolver
+    return isinstance(solver, (linearsolver.AutoSolver, linearsolver.StructuralKLU))
 
 
 def active(cir):

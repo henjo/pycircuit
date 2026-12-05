@@ -35,7 +35,11 @@ THE CERTIFICATE'S BLOCK (`cert_bind`): the run's data (`_tran_branch._Cert`:
 B's rows and columns, its blocks, the work for its largest) and numpy's own
 `scipy_dgesv_64_` -- numpy's inv is that dgesv on the identity -- bound on
 the module's struct when the data or the growth change, and on the C
-loop's own once a run (`_tran_loop_c._bind_screen`).
+loop's own once a run (`_tran_loop_c._bind_screen`).  On packed C (THE
+PACKED LAYOUT's PatternMatrix, the C loop's packed sets) B's entries are
+read at their places in the packed values (`cert_places`: the entries
+between blocks on the pattern, each block's places or none), the same
+values at the same B positions.
 
 EXACT OR NOT AT ALL: an entry that is not finite hands the screen back
 (numpy's reductions and the SVD then say what they said).  DECLINES
@@ -176,17 +180,75 @@ def _cert(drv, tr, n, data):
     return True
 
 
+def cert_places(cert, prow, pcol):
+    """THE CERTIFICATE ON PACKED C (branch.h's `offpk`, `blkpk`): with the
+    packed value k at C's row `prow[k]` and column `pcol[k]`, `(offpk,
+    blkpk)` -- the places of B = C[ci, cj]'s entries between two blocks that
+    lie on the pattern, and each block's k x k entries column-major, block
+    after block, as places or -1 (off the pattern) -- the entries `certify`
+    reads in C's n x n, at the same B positions."""
+    n, r0 = cert.n, cert.r0
+    bi_of = np.full(n, -1, dtype=np.int64)
+    bj_of = np.full(n, -1, dtype=np.int64)
+    bi_of[cert.ci] = np.arange(r0)
+    bj_of[cert.cj] = np.arange(r0)
+    i, j = bi_of[prow], bj_of[pcol]
+    on = np.flatnonzero((i >= 0) & (j >= 0))
+    i, j = i[on], j[on]
+    bi, bj = cert.bid[i], cert.bid[j]
+    offpk = np.ascontiguousarray(on[bi != bj], dtype=np.int64)
+    same = bi == bj
+    on, i, j, b = on[same], i[same], j[same], bi[same]
+    k = np.diff(cert.bstart)
+    first = np.r_[0, np.cumsum(k * k)]
+    o = cert.bstart[b]
+    blkpk = np.full(int(first[-1]), -1, dtype=np.int64)
+    blkpk[first[b] + (i - o) + (j - o) * k[b]] = on
+    return offpk, blkpk
+
+
+def places_bind(ffi, s, cert, prow, pcol):
+    """B's places on packed C (`cert_places`) pointed at on the struct `s`
+    (made by `ffi`) -- the arrays and pointers returned for the caller to
+    keep."""
+    offpk, blkpk = cert_places(cert, prow, pcol)
+    keep = (offpk, blkpk, ffi.from_buffer('int64_t *', offpk), ffi.from_buffer('int64_t *', blkpk))
+    s.offpk, s.noff, s.blkpk = keep[2], len(offpk), keep[3]
+    return keep
+
+
 #: THE PACKED LAYOUT's pattern and its diagonal's places, pointed at while
-#: the pattern stands (`_screen_packed`)
-_PK = [None, None, None]
+#: the pattern stands, and the certificate's data B's places on it are for
+#: and their binding (`_screen_packed`)
+_PK = [None, None, None, None, ()]
+
+
+def _cert_packed(drv, tr, pat, data):
+    """`_cert` on THE PACKED LAYOUT: the run's certificate data bound and
+    B's places on `pat` pointed at (`places_bind`, made once for the pattern
+    and the data), or no certificate on packed C (`blkpk` NULL) without
+    data."""
+    if not _cert(drv, tr, pat.n, data):
+        return False
+    ffi, s = drv[0], drv[2]
+    if data is None:
+        s.blkpk, s.noff = ffi.NULL, 0
+        return True
+    if _PK[3] is not data:
+        _PK[4] = places_bind(ffi, s, data, pat.rows, pat.cols)
+        _PK[3] = data
+    keep = _PK[4]
+    s.offpk, s.noff, s.blkpk = keep[2], len(keep[0]), keep[3]
+    return True
 
 
 def _screen_packed(tr, C, drv):
     """`screen` on THE PACKED LAYOUT: branch.c's packed sets (branch.h) on
     the PatternMatrix's values -- |C|'s largest entry over them, the
-    diagonal through its places in the pattern.  The sets make no
-    certificate: where the cheap level fires the Python's screen runs
-    (its certificate, its SVD) -- handed back, `branch_c:bail:packed_svd`."""
+    diagonal through its places in the pattern, the certificate through B's
+    places in it (`cert_places`), its data made at the run's first fired
+    screen as the dense screen makes them; where neither decides, SVD (the
+    Python's, `_BranchCheck._branch_svd`)."""
     cmax = tr.__dict__.get('_branch_cmax', 0.0)
     tol = tr.BRANCH_SCREEN_TOL
     if type(cmax) is not float or type(tol) is not float:
@@ -195,19 +257,29 @@ def _screen_packed(tr, C, drv):
     pat = C.pat
     if _PK[0] is not pat:
         dpk = np.ascontiguousarray(pat.diagonal(), dtype=np.int64)
-        _PK[:] = [pat, dpk, ffi.from_buffer('int64_t *', dpk)]
+        _PK[:] = [pat, dpk, ffi.from_buffer('int64_t *', dpk), None, ()]
     s.sets, s.n, s.npat, s.dpk = 1, pat.n, pat.nnz, _PK[2]
     s.iref1 = ref_index(tr, pat.n) + 1
     s.C = ffi.from_buffer('double *', C.v)
     s.cmax, s.tol_rel = cmax, tol
+    known, data = tr._branch_cert_kept()
+    if not _cert_packed(drv, tr, pat, data):
+        return None    # paths: counted by _cert
     s.ncert = 0
     code = cfn(s)
-    if code == SVD:
-        return _no('branch_c:bail:packed_svd')
+    if code == SVD and not known:
+        ## (the run's first fired screen: the data made, the screen again)
+        data = tr._branch_cert_data()
+        if data is not None:
+            if not _cert_packed(drv, tr, pat, data):
+                return None    # paths: counted by _cert
+            code = cfn(s)
     if code > SVD:
         return _no('branch_c:bail:' + BAIL.get(code, str(code)))
     _PC['branch_c:served'] += 1
     _PC['branch_c:pattern'] += 1
+    if s.ncert:
+        _PC['branch_c:cert'] += 1
     return code, s.nrm, s.ref
 
 

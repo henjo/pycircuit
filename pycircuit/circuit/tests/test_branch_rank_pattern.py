@@ -8,12 +8,22 @@ import warnings
 from types import SimpleNamespace
 
 import numpy as np
+import pytest
 
-from pycircuit.circuit import _tran_branch, circuit
+from pycircuit.circuit import _packed, _tran_branch, circuit
 from pycircuit.circuit import elements_hdl as eh
 from pycircuit.circuit._tran_branch import _plan_nonzeros, _rank_by_blocks
 from pycircuit.circuit.elements import VS, C, L, R, SubCircuit, VPulse, gnd
 from pycircuit.circuit.transient import Transient
+
+
+@pytest.fixture(autouse=True)
+def _dense_layout(monkeypatch):
+    """The dense layout: the packed one's threshold (`_packed.PACKED_FROM`)
+    above every circuit here -- the paths these tests take are the dense
+    layout's, and their circuits of 151 unknowns or more would take the
+    packed one."""
+    monkeypatch.setattr(_packed, 'PACKED_FROM', 1 << 30)
 
 
 def _blocks(rng, n):

@@ -2267,8 +2267,10 @@ class Transient(_StepNewton, _BranchCheck, _CompanionModel, _RunHistory, _StageP
         ## avoided by setting the limit once, outside the loop.
         ## THE PACKED LAYOUT (`_packed`): from `PACKED_FROM` unknowns a run of
         ## the C stepping loop's multistep methods (`_tran_core.FORMULA`) holds
-        ## its matrices on the circuit's pattern
-        packed = not coupled_lte and type(self._get_integrator()).__name__ in _tran_core.FORMULA
+        ## its matrices on the circuit's pattern, where its solver solves
+        ## there (`_packed.takes`)
+        packed = (not coupled_lte and type(self._get_integrator()).__name__ in _tran_core.FORMULA
+                  and _packed.takes(getattr(self.par, 'linearsolver', None)))
         with _single_threaded_blas(), _packed.scope(self.cir, packed):
             return self._solve(refnode, tend, x0, timestep, provided_function,
                                fixed_timestep, coupled_lte)

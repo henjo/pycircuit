@@ -14,6 +14,7 @@ import pytest
 from pycircuit._testing import benchdata
 from pycircuit.circuit import (
     _dc_newton_c,
+    _packed,
     _paths,
     _tran_core,
     _tran_initial,
@@ -22,6 +23,16 @@ from pycircuit.circuit import (
     nrsolver,
     spice_import,
 )
+
+
+@pytest.fixture(autouse=True)
+def _dense_layout(monkeypatch):
+    """The dense layout: the packed one's threshold (`_packed.PACKED_FROM`)
+    above every circuit here -- the paths these tests take are the dense
+    layout's, and their circuits of 151 unknowns or more would take the
+    packed one."""
+    monkeypatch.setattr(_packed, 'PACKED_FROM', 1 << 30)
+
 
 _DECKS = {name: 'Netlists/CircuitSim90/' + path for name, path in (
     ('gm6', 'MOS2/gm6.cir'), ('mike2', 'MOS3/mike2.cir'), ('gm3', 'MOS3/gm3.cir'),

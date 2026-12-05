@@ -12,6 +12,7 @@ import numpy as np
 import pytest
 
 from pycircuit.circuit import (
+    _packed,
     _paths,
     _tran_loop_c,
     _tran_lte_c,
@@ -24,6 +25,16 @@ from pycircuit.circuit.elements import VS, C, R, SubCircuit, VPulse, gnd
 from pycircuit.circuit.integrator import RadauIIA3Integrator, TrapezoidalIntegrator
 from pycircuit.circuit.stepcontroller import StepController
 from pycircuit.circuit.transient import Transient
+
+
+@pytest.fixture(autouse=True)
+def _dense_layout(monkeypatch):
+    """The dense layout: the packed one's threshold (`_packed.PACKED_FROM`)
+    above every circuit here -- the paths these tests take are the dense
+    layout's, and their circuits of 151 unknowns or more would take the
+    packed one."""
+    monkeypatch.setattr(_packed, 'PACKED_FROM', 1 << 30)
+
 
 #: the paths a run may take, as (the C Newton, the C loop, the C error test)
 PATHS = {'python': (False, False, False), 'lte_c': (False, False, True),

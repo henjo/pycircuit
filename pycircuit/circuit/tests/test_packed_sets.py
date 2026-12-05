@@ -7,13 +7,16 @@ asked for them packed (`PCX_WANT_SETS`) -- where n x n sets, written at a few
 entries a row, were resident whole under huge pages.  Every operation on
 them was already the pattern's: the run is the n x n run's bit for bit, and
 what it leaves the Python (the write-backs: `_C_cache`, `_Cmat`, `_Geq`)
-n x n, scattered on pattern pages."""
+n x n, scattered on pattern pages.  All on the dense layout: at these sizes
+a multistep run takes THE PACKED LAYOUT as shipped (`_packed.PACKED_FROM`),
+so the layout's threshold is set above them here -- the sets serve the
+dense layout's runs (Radau's, the stage methods', a coupled error test's)."""
 import warnings
 
 import numpy as np
 import pytest
 
-from pycircuit.circuit import _paths, _tran_newton_c, circuit
+from pycircuit.circuit import _packed, _paths, _tran_newton_c, circuit
 from pycircuit.circuit import elements_hdl as eh
 from pycircuit.circuit.elements import VS, C, R, SubCircuit, VPulse, gnd
 from pycircuit.circuit.integrator import Gear2Integrator, TrapezoidalIntegrator
@@ -72,8 +75,11 @@ def _run(monkeypatch, sets, integ=Gear2Integrator, n=300, **kw):
 
 @pytest.fixture(autouse=True)
 def _warm(monkeypatch):
-    """A first run of each kind for the process's builds made once (the
-    sources' unit among them: a first run's loop declines until it is)."""
+    """The dense layout (the packed one's threshold above every circuit
+    here), and a first run of each kind for the process's builds made once
+    (the sources' unit among them: a first run's loop declines until it
+    is)."""
+    monkeypatch.setattr(_packed, 'PACKED_FROM', 1 << 30)
     for kw in ({'tend': 4e-9, 'timestep': 1e-9},
                {'tend': 4e-9, 'timestep': 2e-10, 'fixed_timestep': True}):
         with monkeypatch.context() as m:

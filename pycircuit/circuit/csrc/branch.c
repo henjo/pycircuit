@@ -23,26 +23,46 @@
    smallest.  0 otherwise: an entry between blocks, a singular block
    (dgesv's info), a bound not above (NaN included).  B_k and its inverse in
    `work` column-major, as numpy's inv hands them to LAPACK; each sum of
-   squares sequential in that order (numpy's cumsum). */
+   squares sequential in that order (numpy's cumsum).
+   On packed C (`sets`, branch.h's `offpk` and `blkpk`) the same entries are
+   read from their places: an entry between blocks off the pattern is +0.0
+   (where the dense C holds +0.0 too: the core wrote it on its pattern), so
+   only those on it are tested; a block's entry off it is +0.0. */
+static double bentry(const branch_t *s, const double *C, int64_t o, int64_t p, int64_t q,
+                     int64_t k, int64_t at)
+{
+    if (s->sets) {
+        int64_t w = s->blkpk[at + p + q * k];
+        return w >= 0 ? C[w] : 0.0;
+    }
+    return C[s->ci[o + p] * s->n + s->cj[o + q]];
+}
+
 static int certify(branch_t *s, const double *C, double tol)
 {
     long n = s->n, r0 = s->r0, b, i, j;
+    int64_t at = 0;    /* the block's first place in `blkpk` */
     double worst = INFINITY;
-    for (i = 0; i < r0; i++) {
-        const double *row = C + s->ci[i] * n;
-        for (j = 0; j < r0; j++)
-            if (s->bid[i] != s->bid[j] && row[s->cj[j]] != 0.0) return 0;
+    if (s->sets) {
+        for (i = 0; i < s->noff; i++)
+            if (C[s->offpk[i]] != 0.0) return 0;
+    } else {
+        for (i = 0; i < r0; i++) {
+            const double *row = C + s->ci[i] * n;
+            for (j = 0; j < r0; j++)
+                if (s->bid[i] != s->bid[j] && row[s->cj[j]] != 0.0) return 0;
+        }
     }
     for (b = 0; b < s->nb; b++) {
         int64_t o = s->bstart[b], k = s->bstart[b + 1] - o, info = 0, p, q;
         double bound, delta = 0.0;
         if (k == 1) {
-            bound = fabs(C[s->ci[o] * n + s->cj[o]]);
+            bound = fabs(bentry(s, C, o, 0, 0, 1, at));
         } else {
             double *A = s->work, *X = s->work + k * k, a2 = 0.0, f = 0.0;
             for (q = 0; q < k; q++)
                 for (p = 0; p < k; p++) {
-                    A[p + q * k] = C[s->ci[o + p] * n + s->cj[o + q]];
+                    A[p + q * k] = bentry(s, C, o, p, q, k, at);
                     X[p + q * k] = p == q ? 1.0 : 0.0;
                 }
             for (p = 0; p < k * k; p++) a2 += A[p] * A[p];
@@ -54,6 +74,7 @@ static int certify(branch_t *s, const double *C, double tol)
         }
         if (!(bound > tol * (1.0 + delta))) return 0;
         if (bound < worst) worst = bound;
+        at += k * k;
     }
     s->bound = worst;
     return 1;
@@ -69,8 +90,8 @@ static int certify(branch_t *s, const double *C, double tol)
    the pattern's entries are then read for |C|'s maximum and tested
    finite, the diagonal read whole.
    Where the cheap level fires and C has not collapsed, the certificate
-   (r0 > 0): QUIET where it proves the rank (`ncert` counted, `bound`
-   written), else SVD.
+   (r0 > 0; on packed C where its places are set): QUIET where it proves
+   the rank (`ncert` counted, `bound` written), else SVD.
    QUIET, COLLAPSED, SVD: `nrm` and `ref` written.  BRANCH_BAIL_NONFINITE:
    an entry read is not finite, `nrm` and `ref` not written.  `verdict` is
    always set; the running maximum is the caller's to assign. */
@@ -126,7 +147,7 @@ long pcx_branch(branch_t *s)
     /* the Python's two tests, in its order */
     if (nrm > tol && dmax > tol && pmin > 1e-6 * ref) return s->verdict = BRANCH_QUIET;
     if (nrm <= tol) return s->verdict = BRANCH_COLLAPSED;
-    if (s->r0 > 0 && !s->sets && certify(s, C, tol)) {
+    if (s->r0 > 0 && (!s->sets || s->blkpk) && certify(s, C, tol)) {
         s->ncert++;
         return s->verdict = BRANCH_QUIET;
     }

@@ -438,6 +438,10 @@ def _bind_screen(run, tr, n, screen, sets):
             bkeep += [dpk, bffi.from_buffer('int64_t *', dpk)]
             bs.dpk, bs.sets = bkeep[-1], 1
     bkeep += _tran_branch_c.cert_bind(bffi, bs, cert, growth, dgesv)
+    if bs.sets and cert is not None:
+        ## (the certificate on packed C: B's places in the core's pattern,
+        ## row-major places of C's n x n -- branch.h's `offpk`, `blkpk`)
+        bkeep += _tran_branch_c.places_bind(bffi, bs, cert, pat // n, pat % n)
     run.cert = (cert, growth)
     run.br = bkeep
     _plug(s, ffi, 'branch', bffi, bs, bcfn)
@@ -1492,6 +1496,8 @@ def _count(s, run_, rec, adaptive, k, tr):
         if tr.__dict__.get('_branch_const') is None:
             _PC['branch_c:served'] += s.screens
             _PC['branch_c:pattern'] += s.screens
+            if run_.br[0].ncert:
+                _PC['branch_c:cert'] += run_.br[0].ncert
         _PC['memo.C:equal'] += s.screens
     elif s.screens:
         _PC['branch_c:served'] += s.screens

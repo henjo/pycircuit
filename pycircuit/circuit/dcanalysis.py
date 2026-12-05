@@ -279,10 +279,12 @@ class DC(Analysis):
         BLAS is held at one thread for the solve where the AutoSolver's
         system is past the size OpenBLAS threads (`_blas_held`).  From
         `_packed.PACKED_FROM` unknowns its matrices are held on the circuit's
-        pattern (`_packed.scope`).
+        pattern (`_packed.scope`), where its solver solves there
+        (`_packed.takes`).
         """
         self._sync_cir()
-        with analysis_kind(self.epar, 'dc'), self._blas_held(), _packed.scope(self.cir):
+        on = _packed.takes(getattr(self.par, 'linearsolver', None))
+        with analysis_kind(self.epar, 'dc'), self._blas_held(), _packed.scope(self.cir, on):
             return self._solve_dc(x0)
 
     def _blas_held(self):

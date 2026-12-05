@@ -40,8 +40,9 @@ typedef struct {
                                callers zero it) */
     double bound;           /* out: the smallest block's bound, where proved */
     /* THE PACKED SETS (newton.h's): `C` packed on the pattern, npat values in
-       its order -- |C|'s maximum over them, the diagonal through `dpk`; no
-       certificate (none is kept at the sizes the sets serve: the SVD's) */
+       its order -- |C|'s maximum over them, the diagonal through `dpk`; the
+       certificate through B's places in the packed values (`offpk`,
+       `blkpk` below), none where they are not set */
     long sets;              /* 1: C packed */
     const int64_t *dpk;     /* n: each diagonal entry's index in packed C */
     /* THE CHECK READS C WITHOUT THE REFERENCE NODE: its diagonal -- every
@@ -56,6 +57,16 @@ typedef struct {
        the maximum as it stands, `nrm` not written.  Set by the C loop at
        each entry (`_tran_loop_c._load`); a zeroed struct keeps nothing. */
     long kept;              /* 1: answer QUIET */
+    /* THE CERTIFICATE ON PACKED C (`sets`): B = C[ci, cj] read from the
+       packed values -- `offpk` the places of B's entries between two blocks
+       that lie on the pattern (every other such entry is +0.0), `blkpk`
+       each block's k x k entries column-major, block after block, as places
+       or -1 (off the pattern: +0.0).  Set with the certificate's block by
+       `_tran_branch_c.places_bind`; `blkpk` NULL: no certificate on packed
+       C (a zeroed struct's). */
+    const int64_t *offpk;   /* noff */
+    long noff;
+    const int64_t *blkpk;   /* the sum over blocks of k^2 */
 } branch_t;
 long pcx_branch(branch_t *s);
 

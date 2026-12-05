@@ -139,8 +139,8 @@ def test_the_reference_diagonal_is_out_of_the_scale():
     capacitance to ground summed) and a capacitor under 1e-6 of it but not
     of the rest: quiet at the cheap level with |C|'s largest entry the
     rest's, on both sides, dense, on the pattern and packed; without a
-    reference the cheap level fires on it (the packed sets handing the SVD
-    back).  Each C screen with a reference right after one without, so a
+    reference the cheap level fires on it (SVD, the packed sets' too).
+    Each C screen with a reference right after one without, so a
     filler not setting `iref1` shows; and branch.c's guard: an index past n
     leaves nothing out, in either mode."""
     n, g = 6, 2
@@ -152,8 +152,7 @@ def test_the_reference_diagonal_is_out_of_the_scale():
     quiet = ((False, None), 2e-12, 2e-12)
     for M, kw in ((C, {}), (C, {'pat': pat}), (pm, {})):
         assert _python(M, None, g) == quiet
-        fired = _c(M, None, **kw)
-        assert (fired is None) if M is pm else (fired[0] == _SVD)
+        assert _c(M, None, **kw)[0] == _SVD
         assert _c(M, None, g=g, **kw) == quiet
         assert _python(M, None)[0] == _SVD
     drv = _tran_branch_c.driver()

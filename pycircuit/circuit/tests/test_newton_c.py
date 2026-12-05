@@ -8,7 +8,7 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from pycircuit.circuit import _paths, _tran_newton_c, circuit
+from pycircuit.circuit import _packed, _paths, _tran_newton_c, circuit
 from pycircuit.circuit import elements_hdl as eh
 from pycircuit.circuit.elements import (
     VS,
@@ -25,6 +25,15 @@ from pycircuit.circuit.integrator import (
     TrapezoidalIntegrator,
 )
 from pycircuit.circuit.transient import Transient
+
+
+@pytest.fixture(autouse=True)
+def _dense_layout(monkeypatch):
+    """The dense layout: the packed one's threshold (`_packed.PACKED_FROM`)
+    above every circuit here -- the paths these tests take are the dense
+    layout's, and their circuits of 151 unknowns or more would take the
+    packed one."""
+    monkeypatch.setattr(_packed, 'PACKED_FROM', 1 << 30)
 
 
 def _mos_chain(n=4, va=0.6, rl=5e3, cap=None):

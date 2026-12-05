@@ -23,7 +23,7 @@ import pytest
 from threadpoolctl import threadpool_limits
 
 from pycircuit._testing import benchdata
-from pycircuit.circuit import _paths, _tran_branch, _tran_branch_c, _tran_loop_c, circuit
+from pycircuit.circuit import _packed, _paths, _tran_branch, _tran_branch_c, _tran_loop_c, circuit
 from pycircuit.circuit._tran_branch import _BranchCheck, _certify
 from pycircuit.circuit.elements import C, R, SubCircuit, VPulse, gnd
 from pycircuit.circuit.transient import Transient
@@ -68,6 +68,34 @@ def _c(C, C0, r0, pat=None):
         _paths.since(before).get('branch_c:cert', 0)
 
 
+def _pattern_matrix(Cm, extra=()):
+    """`Cm` on THE PACKED LAYOUT: a PatternMatrix on its nonzeros, its
+    diagonal and the places `extra` ((row, column) pairs, their values
+    Cm's)."""
+    n = Cm.shape[0]
+    r, c = np.nonzero(Cm)
+    er = np.array([p[0] for p in extra], dtype=np.int64)
+    ec = np.array([p[1] for p in extra], dtype=np.int64)
+    rows = np.r_[r, np.arange(n), er]
+    cols = np.r_[c, np.arange(n), ec]
+    key = np.unique(cols * n + rows)
+    pat = _packed.Pattern(n, key % n, key // n)
+    return _packed.PatternMatrix(pat, Cm[pat.rows, pat.cols].copy())
+
+
+def _c_packed(C, C0, r0, extra=()):
+    """`_c` on THE PACKED LAYOUT (`_tran_branch_c._screen_packed`: the
+    certificate on B's places in the pattern, branch.h's `offpk` and
+    `blkpk`)."""
+    t = _Check(C0, r0)
+    before = _paths.snapshot()
+    got = _tran_branch_c.screen(t, _pattern_matrix(C, extra))
+    assert got is not None, _paths.since(before)
+    drv = _tran_branch_c.driver()
+    return got[0], (drv[2].bound if got[0] == _tran_branch_c.QUIET else None), \
+        _paths.since(before).get('branch_c:cert', 0)
+
+
 def _blocks(B3, big=1.0):
     """C (5 x 5): row 0 the reference, unknown 1 a 1 x 1 block `big` (the
     running maximum: tol = 1e-9 big), unknowns 2..4 the 3 x 3 block `B3`."""
@@ -97,6 +125,7 @@ def test_a_proof_is_the_svds_verdict_without_the_svd():
     code, bound, cert = _c(Cm, Cm, 4)
     assert code == _tran_branch_c.QUIET and cert == 1
     assert bound == pytest.approx(1e-6 / np.sqrt(3), rel=1e-12)
+    assert _c_packed(Cm, Cm, 4) == (code, bound, cert)
 
 
 @pytest.mark.parametrize('why, Cm, C0', [
@@ -114,8 +143,8 @@ def test_what_the_certificate_cannot_prove_the_svd_decides(why, Cm, C0):
     C0 = Cm if C0 is None else C0
     verdict, svds = _python(Cm, C0, 4)
     assert verdict == (False, None) and svds == 1
-    code, _bound, cert = _c(Cm, C0, 4)
-    assert code == _tran_branch_c.SVD and cert == 0
+    for code, _bound, cert in (_c(Cm, C0, 4), _c_packed(Cm, C0, 4)):
+        assert code == _tran_branch_c.SVD and cert == 0
 
 
 def test_a_rank_that_drops_is_never_proved():
@@ -125,8 +154,8 @@ def test_a_rank_that_drops_is_never_proved():
     Cm = _blocks(_sv([1e-6, 1e-6, 0.5e-9]))
     verdict, svds = _python(Cm, Cm, 4)
     assert verdict[0] is True and verdict[1] is not None and svds == 1
-    code, _bound, cert = _c(Cm, Cm, 4)
-    assert code == _tran_branch_c.SVD and cert == 0
+    for code, _bound, cert in (_c(Cm, Cm, 4), _c_packed(Cm, Cm, 4)):
+        assert code == _tran_branch_c.SVD and cert == 0
     tol = 1e-9
     data = _Check(Cm, 4)._branch_cert_data()
     assert not _certify(Cm, data, tol, _BranchCheck.BRANCH_CERT_GROWTH)[0]
@@ -140,7 +169,7 @@ def test_a_singular_submatrix_is_no_proof():
     Cm = _blocks(B3)
     verdict, svds = _python(Cm, Cm, 4)
     assert svds == 1 and verdict[0] is True
-    assert _c(Cm, Cm, 4)[0] == _tran_branch_c.SVD
+    assert _c(Cm, Cm, 4)[0] == _tran_branch_c.SVD == _c_packed(Cm, Cm, 4)[0]
 
 
 def _drawn(rng, sizes, u):
@@ -166,7 +195,9 @@ def test_the_c_certificate_is_the_python_one_bit_for_bit(threads):
     """Blocks of 1 to 150 unknowns (across OpenBLAS's threading thresholds),
     each at a margin about tol(1 + delta) from far under to far over: the C
     proves exactly what the Python proves, its smallest bound the same
-    double; on the core's pattern (any size) and read whole (small)."""
+    double; on the core's pattern (any size), read whole (small) and on
+    THE PACKED LAYOUT (B's places in the pattern, places between blocks
+    holding 0.0 among them; a nonzero there proves nothing)."""
     rng = np.random.default_rng(20261014)
     seen = {True: 0, False: 0}
     with threadpool_limits(threads):
@@ -179,11 +210,19 @@ def test_the_c_certificate_is_the_python_one_bit_for_bit(threads):
                 ok, worst = _certify(Cm, data, 1e-9, _BranchCheck.BRANCH_CERT_GROWTH)
                 pat = np.flatnonzero(Cm).astype(np.int64)
                 runs = [_c(Cm, Cm, r0, pat)] + ([_c(Cm, Cm, r0)] if Cm.size <= 4096 else [])
+                ## (on the pattern: B's places, and with places between two
+                ## of its blocks holding 0.0)
+                runs += [_c_packed(Cm, Cm, r0), _c_packed(Cm, Cm, r0, extra=[(1, 2), (2, 1)])]
                 for code, bound, cert in runs:
                     assert (code == _tran_branch_c.QUIET) == ok, (sizes, u)
                     assert cert == int(ok)
                     if ok:
                         assert float(bound).hex() == float(worst).hex(), (sizes, u)
+                ## (a nonzero between two blocks, on the pattern: no proof)
+                Cx = Cm.copy()
+                Cx[1, 2] = 1e-30
+                assert not _certify(Cx, data, 1e-9, _BranchCheck.BRANCH_CERT_GROWTH)[0]
+                assert _c_packed(Cx, Cm, r0)[0] == _tran_branch_c.SVD, (sizes, u)
                 seen[ok] += 1
     assert seen[True] > 20 and seen[False] > 20, seen
 
@@ -201,6 +240,16 @@ def _rc():
     c['r2'] = R('a', 'b', r=1e3)
     c['c2'] = C('b', gnd, c=1e-19)
     c['c3'] = C('a', 'b', c=1e-19)
+    return c
+
+
+def _rc_junction():
+    """`_rc` with a junction capacitance at `a` (a diode, cjo 0.1 pF): C
+    moves from step to step -- no constant verdict kept -- and the cheap
+    level still fires on b's diagonal on every step."""
+    from pycircuit.circuit.elements_hdl import DiodeSpiceHdl
+    c = _rc()
+    c['d'] = DiodeSpiceHdl('a', gnd, cjo=1e-13)
     return c
 
 
@@ -224,20 +273,27 @@ def _run(monkeypatch, path, cert, build=_rc, keep=True, **kw):
                 st.newton_iterations, getattr(st, 'branch_screens', 0)), _paths.since(before)
 
 
-def test_a_run_is_the_same_with_the_certificate_on_every_path(monkeypatch):
+@pytest.mark.parametrize('build', [_rc, _rc_junction], ids=['constant', 'junction'])
+@pytest.mark.parametrize('layout', ['dense', 'packed'])
+def test_a_run_is_the_same_with_the_certificate_on_every_path(layout, build, monkeypatch):
     """The circuit the certificate proves: the waveform and the counts the
     same with it off and on, on the three paths; on, every screen the C
-    makes is proved, and the C loop takes the attempts it handed back.
-    (Every screen made: this C is constant, its verdict otherwise kept --
-    `_branch_kept` -- and the C loop's screens answered by it.)"""
-    _tr, off, off_counts = _run(monkeypatch, 'C loop', False, keep=False)
+    makes is proved, and the C loop takes the attempts it handed back --
+    on the dense layout and on THE PACKED LAYOUT (C packed: the certificate
+    on B's places in the pattern, in the screen and in the C loop).
+    (Every screen made: `_rc`'s C is constant, its verdict otherwise kept --
+    `_branch_kept` -- and the C loop's screens answered by it; the
+    junction's moves.)"""
+    if layout == 'packed':
+        monkeypatch.setattr(_packed, 'PACKED_FROM', 0)
+    _tr, off, off_counts = _run(monkeypatch, 'C loop', False, build=build, keep=False)
     assert off_counts.get('loop_c:bail:screen', 0) > 0
     for path in _PATHS:
-        _tr, on, counts = _run(monkeypatch, path, True, keep=False)
+        _tr, on, counts = _run(monkeypatch, path, True, build=build, keep=False)
         assert on == off, path
         if path != 'python':
             assert counts['branch_c:cert'] == counts['branch_c:served'] > 0, (path, counts)
-    _tr, _on, counts = _run(monkeypatch, 'C loop', True, keep=False)
+    _tr, _on, counts = _run(monkeypatch, 'C loop', True, build=build, keep=False)
     assert counts.get('loop_c:bail:screen', 0) == 0
     assert counts['loop_c:attempts'] > 0.9 * off[1]
 

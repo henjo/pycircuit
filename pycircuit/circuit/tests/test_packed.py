@@ -6,7 +6,9 @@ kernel); a run on the pattern is the dense run's, bit for bit, with the same
 solver; a numpy function not made on the pattern raises where it meets one;
 below the size nothing changes.  The DC Newton's C serves on the pattern --
 the packed Python's bytes, its record and core holding no dense matrix;
-the other C paths decline inside the scope."""
+the other C paths decline inside the scope.  The size is where the dense
+layout's own solves are KLU's on the structure: from there a run on the
+pattern is the dense run's as shipped, no solver forced."""
 import importlib
 import json
 import warnings
@@ -699,10 +701,11 @@ def test_pcnrs_record_on_the_pattern_holds_no_dense_matrix(monkeypatch):
 
 def test_the_branch_screen_on_the_pattern(monkeypatch):
     """The Python loop's screen on the pattern in C (branch.c's packed sets
-    on the PatternMatrix's values): quiet steps served; where its cheap level
-    fires the Python's screen runs (its certificate, its SVD) -- handed back
-    -- and the run, its `branch_screens` and its confirmations the same as
-    with the screen's C off."""
+    on the PatternMatrix's values): every screen served -- where its cheap
+    level fires, the certificate on B's places in the pattern, and where
+    that does not decide, the Python's SVD on the served verdict, nothing
+    handed back -- and the run, its `branch_screens` and its confirmations
+    the same as with the screen's C off."""
     from pycircuit.circuit import _tran_branch_c, _tran_loop_c
     from pycircuit.circuit.elements import VSin
     from pycircuit.circuit.tests import test_loop_c as L
@@ -727,10 +730,91 @@ def test_the_branch_screen_on_the_pattern(monkeypatch):
         st = tr.statistics
         return ((np.asarray(res.x, float).tobytes(), st.accepted_steps, st.newton_iterations,
                  getattr(st, 'branch_screens', None)), _paths.since(before))
-    py, _c = run(False)
+    py, py_counts = run(False)
     got, counts = run(True)
     assert got == py
-    assert counts.get('branch_c:served', 0) > 0 and counts.get('branch_c:bail:packed_svd', 0) > 0, counts
+    assert counts.get('branch_c:served', 0) == py_counts.get('branch_c:off', 0) > 0, (counts, py_counts)
+    assert not [k for k in counts if k.startswith('branch_c:bail')], counts
+    assert counts.get('branch_c:cert', 0) > 0, counts
+
+
+def test_the_layout_starts_where_the_dense_ones_solves_are_klus(monkeypatch):
+    """THE PACKED LAYOUT from `PACKED_FROM` unknowns, where the dense
+    layout's operating point already solves on KLU's structure
+    (`MIN_N_FOR_STRUCTURAL_KLU_OP_AND_STAGES`; its multistep transient from
+    `MIN_N_FOR_STRUCTURAL_KLU`, below it): as shipped, no solver forced, a
+    MOS chain of 151 unknowns (its solves' matrix 150: the reference's row
+    and column out) runs its DC and its transient on the pattern, and both
+    are the dense layout's to the byte; one of 150 stays dense -- on the
+    pattern its operating point is KLU's, not the dense LU's, and moves."""
+    assert _packed.PACKED_FROM == _ls.MIN_N_FOR_STRUCTURAL_KLU_OP_AND_STAGES + 1
+    assert _ls.MIN_N_FOR_STRUCTURAL_KLU <= _packed.PACKED_FROM
+    seen = []
+    enter = _packed.scope.__enter__
+
+    def spy(self):
+        seen.append(self.key is not None)
+        return enter(self)
+    monkeypatch.setattr(_packed.scope, '__enter__', spy)
+
+    def run(k, threshold):
+        monkeypatch.setattr(_packed, 'PACKED_FROM', threshold)
+        del seen[:]
+        with warnings.catch_warnings():
+            warnings.simplefilter('ignore')
+            c = _chain(k)
+            dc = DC(c, toolkit=numeric).solve()
+            tr = Transient(_chain(k), toolkit=numeric)
+            res = tr.solve(tend=6e-9, timestep=1e-10)
+        assert tr.cir.n == k + 5
+        st = tr.statistics
+        return (np.asarray(dc.x, float).tobytes(), np.asarray(res.x, float).tobytes(),
+                st.accepted_steps, st.newton_iterations), list(seen)
+    shipped = _packed.PACKED_FROM
+    got, scopes = run(146, shipped)
+    dense, dense_scopes = run(146, 1 << 30)
+    assert scopes and all(scopes) and not any(dense_scopes), (scopes, dense_scopes)
+    assert got == dense
+    below, scopes = run(145, shipped)
+    assert scopes and not any(scopes), scopes
+    assert run(145, 0)[0][0] != below[0]
+
+
+def test_a_given_solver_that_solves_no_pattern_keeps_the_dense_layout(monkeypatch):
+    """`_packed.takes`: a run takes the layout where its solver solves on
+    the pattern -- the default, a given `AutoSolver` or `StructuralKLU`.  A
+    given `DenseSolver`, `SuperLUSolver` or `KLUSolver` solves an n x n
+    array (on the pattern a `PatternMatrix`, no ndarray, would raise): on
+    the MOS chain of 151 a DC and a transient given one stay dense, as
+    shipped -- the transient's operating point, its DC's own default solver
+    (the transient hands its solver to no DC), on the pattern -- and both
+    answers are the dense layout's to the byte."""
+    assert _packed.takes(None) and _packed.takes(_ls.AutoSolver())
+    assert not any(_packed.takes(s) for s in (_ls.DenseSolver(), _ls.SuperLUSolver(),
+                                               _ls.KLUSolver()))
+    seen = []
+    enter = _packed.scope.__enter__
+
+    def spy(self):
+        seen.append(self.key is not None)
+        return enter(self)
+    monkeypatch.setattr(_packed.scope, '__enter__', spy)
+
+    def run(threshold):
+        monkeypatch.setattr(_packed, 'PACKED_FROM', threshold)
+        del seen[:]
+        with warnings.catch_warnings():
+            warnings.simplefilter('ignore')
+            dc = DC(_chain(146), toolkit=numeric, linearsolver=_ls.DenseSolver()).solve()
+            tr = Transient(_chain(146), toolkit=numeric, linearsolver=_ls.DenseSolver())
+            res = tr.solve(tend=6e-9, timestep=1e-10)
+        assert tr.cir.n == shipped
+        return (np.asarray(dc.x, float).tobytes(), np.asarray(res.x, float).tobytes()), list(seen)
+    shipped = _packed.PACKED_FROM
+    got, scopes = run(shipped)
+    ## (the DC, the transient, the transient's operating point)
+    assert scopes == [False, False, True], scopes
+    assert got == run(1 << 30)[0]
 
 
 

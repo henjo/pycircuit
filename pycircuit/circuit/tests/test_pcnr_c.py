@@ -13,7 +13,7 @@ import pytest
 import sympy
 
 from pycircuit._testing import klumem
-from pycircuit.circuit import _paths, _pcnr_c, circuit, gnd, pcnr
+from pycircuit.circuit import _packed, _paths, _pcnr_c, circuit, gnd, pcnr
 from pycircuit.circuit import elements_hdl as eh
 from pycircuit.circuit.dcanalysis import DC
 from pycircuit.circuit.elements import VS, Diode, R, SubCircuit
@@ -21,6 +21,16 @@ from pycircuit.circuit.hdl import Behavioural, Branch, Contribution, limit_ident
 from pycircuit.circuit.linearsolver import AutoSolver, DenseSolver
 from pycircuit.circuit.tests.test_dc_pcnr import _bjt_mirror_20v
 from pycircuit.utilities.param import Parameter
+
+
+@pytest.fixture(autouse=True)
+def _dense_layout(monkeypatch):
+    """The dense layout: the packed one's threshold (`_packed.PACKED_FROM`)
+    above every circuit here -- the paths these tests take are the dense
+    layout's, and their circuits of 151 unknowns or more would take the
+    packed one."""
+    monkeypatch.setattr(_packed, 'PACKED_FROM', 1 << 30)
+
 
 #: a level-3 card (`test_mos_gate_charge`'s) with its bulk junctions on
 CARD = {'vto': 0.62, 'nsub': 1.066e16, 'kp': 6.3e-5, 'gamma': 0.64, 'phi': 0.31,

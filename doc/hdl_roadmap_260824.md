@@ -19328,3 +19328,67 @@ whole split cuts 30-60 % only by moving the drain less than Meyer's own capacita
 the price of conservation; Meyer's waveforms are the Meyer mode's.  What would reopen it: a gold or measured reference
 that is itself charge-conserving (a BSIM-class or PSP deck against its own simulator), where the remainder's routing
 can be scored rather than fitted.
+
+## 2026-12-05 — 386. PK: THE PACKED LAYOUT from 151 unknowns, where the dense layout's operating point already solves on KLU's structure -- and the branch check's certificate on packed C, so a rank-reduced circuit keeps the C loop there; every benchmark answer the same
+
+**Why.**  Plan 261 L66 (tc/plan_l66_ga.md; Andreas: "Go the accuracy path first then speed", then "Commit and continue
+as you are explaining").  Profiling the Meyer mode's slowness (arom 0.77 -> 18.6 s against the conserving model) found
+16 of 30 s in n x n ndarray copies the dense layout's Python stepping makes (`_tran_newton_c._outcome`'s write-backs):
+below `PACKED_FROM` (32 768) every step copies, adds and scales whole n x n matrices, where the packed layout holds the
+pattern's values.  A first census with the layout forced from 0 overturned the plan's "same answer to the bit": 56 of
+117 runs below 150 unknowns changed (the operating point's dense LU there, KLU on the pattern) and three small decks
+ran 3-5x slower (mosrect, ab_integ, g1310); from 153 unknowns every answer held.  Timed on the 58 runs of 150 unknowns
+or more, the layout forced (three pinned pairs, instructions read): two decks lost -- ab_integ's Meyer 2.9x, e1480 1.68x -- each with the C loop gone
+(4 035 -> 0 attempts): a rank-reduced C (`branch.rank:reduced`) fires the screen's cheap level on every step, and
+branch.c's certificate ran only on n x n C (`!s->sets`): on packed C every fired screen went to the Python
+(`branch_c:bail:packed_svd`) and the C loop bailed on its screen.
+
+**What.**  (1) `_packed.PACKED_FROM` 32 768 -> 151: the operating point's solves are KLU's on the structure from a
+matrix of `MIN_N_FOR_STRUCTURAL_KLU_OP_AND_STAGES` (150; the circuit's n less the reference's row and column -- at
+150 unknowns a MOS chain's DC moves at the rounding level, at 151 it is the same bytes), the multistep transient's
+from 40, and the pattern's KLU, taken at any size, rounds as they do.  Not where the dense `AutoSolver` keeps dense LU
+above its fill (`max_fill`): such a matrix's answer moves at the rounding level.  (2) The certificate on packed C:
+branch.h's new last fields `offpk`, `noff`, `blkpk` -- B = C[ci, cj]'s entries between blocks that lie on the
+pattern, and each block's k x k places column-major (-1 off the pattern: +0.0, as the dense C holds there) --
+`certify` reads them where `sets` (`bentry`); `_tran_branch_c.cert_places` makes them from a pattern's rows and
+columns, `places_bind` points at them, the packed screen (`_screen_packed`) binds the run's data as the dense screen
+does (made at the first fired screen) and serves SVD like it, nothing handed back; the C loop binds them on the
+core's row-major pattern (`_bind_screen`) and counts a packed record's certificates.  (3) `_packed.takes`: the DC and
+the multistep transient take the layout where their solver solves on the pattern -- the default, a given `AutoSolver`
+or `StructuralKLU`; a given `DenseSolver`, `SuperLUSolver` or `KLUSolver` solves an n x n array and keeps the dense
+layout at any size.  The full suite found it: at 151 unknowns a transient given `DenseSolver` raised (`np.linalg.solve`
+on a `PatternMatrix`), as one of 32 768 would have before.  The transient hands its solver to no DC, so its operating
+point is the default's, on the pattern, as before the dense layout's KLU.  Left as found: the dense layout's operating
+point on KLU (`_dc_newton_c`'s dense KLU record) is reached only with the threshold forced -- from 151 unknowns the
+default solver's DC is packed.
+
+**Measured.**  The shipped threshold against the dense layout forced, the 58 runs of 150 unknowns or more (the 27
+decks' under both charge models, their own method and Radau, and the size set; the smallest 153), three pinned pairs
+on a P-core, instructions read on every run (the load at most 1.39, no suspend): every answer the same bytes.  The
+multistep runs 0.16-1.00x (per-case median of the pairs): the Meyer mode's gm19 32.35 -> 5.11 s (instructions only 0.96x:
+what the copies cost was not instructions), arom 15.34 -> 4.12 s, rich3 4.71 -> 2.67 s, the rest 0.63-0.98x; the
+conserving model's decks 0.84-0.96x; the 4 000-stage chain 0.85x, the mesh 0.96x; a run the C loop serves whole
+does not move (pchain 244 s, 1.00x).  The two decks the first timing lost: ab_integ's Meyer 1.07 -> 0.82 s (0.77x;
+2.90x slower before the certificate), e1480's conserving 0.17 s, 0.96x (1.68x slower before).  Radau's runs, whose transient
+stays dense (its operating point packed), 0.99-1.01x, instructions 0.99-1.00x.  All 58 together 602 -> 552 s
+(0.92x).  The branch screen's C off
+(`PYCIRCUIT_BRANCH_C=0`) against on at the shipped threshold, six decks: the same digests (ab_integ and e1480 every
+screen certified in C, the loop's 4 035 and 180 attempts back).
+
+**Tests.**  test_packed: the layout starts where the dense one's solves are KLU's (151 = the constant + 1; a MOS chain
+of 151 on the pattern, its DC and transient the dense layout's bytes, as shipped; 150 stays dense, and on the pattern
+moves); a given `DenseSolver`'s DC and transient stay dense, the transient's operating point packed, both answers the
+dense layout's bytes, and `takes` names the solvers; the packed screen serves every screen, certified, nothing handed
+back.  test_branch_certificate: the packed
+screen beside the dense one in the proof, the cannot-prove cases, the dropped rank, the singular block and the
+bit-for-bit sweep (blocks 1-150, margins about tol, places between blocks holding 0.0, a nonzero there proving
+nothing); a run the same with the certificate on every path on both layouts, a moving C (a junction) beside the
+constant one.  test_branch_c: the packed sets serve SVD.  Pinned to the dense layout, the paths they test the dense
+one's and their circuits of 151 unknowns or more taking the packed one as shipped: test_packed_sets, test_lte_seed,
+test_pcnr_c, test_radau_pattern_pages, test_first_attempt_c, test_newton_c, test_branch_rank_pattern,
+test_dc_newton_c (17 tests failed unpinned: their counters, their own `np.asarray` of a matrix, a spy refusing the
+plan's nonzeros on a PatternMatrix -- none a path the packed layout ships broken).  Bitten nine ways (the gate
+reverted, the between-block test skipped, the block transposed, the loop's places unbound, the threshold at 150, the
+packed record's count dropped, `takes` always true, the DC's and the transient's `takes` dropped): each caught.
+Six pinned pairs re-recorded after their twins' tests (the branch screen; the stepping, stage and transform loops and
+the two walks, whose loop.h carries branch.h).
