@@ -19303,3 +19303,28 @@ ngspice, 4.03 -> 1.87 (the Meyer mode, ngspice given the same reading: 0.59).
 **Tests.**  test_spice_import: the written deck's EXP with a zero delay carries a TD1 ngspice keeps, and that source,
 read back, is this one -- V1 at t = 0 and the same value to the bit at nine times from 1e-20 s to 700 ns.  Bitten:
 with the writer's two lines out it fails (`assert 0.0 != 0.0`).
+
+## 2026-12-05 — 385. NG: the conserving gate charge's lag behind Meyer's capacitances named as conservation's price -- measured, not narrowed
+
+**Why.**  Plan 261 L66 GA (tc/plan_l66_ga.md; Andreas: "2 narrow gap", then "Commit and continue as you are
+explaining").  21 of the 30 failing gold columns fail on the gate charge: the default conserving model against the
+gold's Meyer capacitances (the Meyer mode passes all 21).  The ask: narrow that gap inside the conserving model.
+
+**Measured.**  A 5-stage inverter chain on gm1's level-3 cards, ours against ngspice at every 50 % crossing: the
+default lags 137-140 ps at stage 5 (about 28 ps a stage), the Meyer mode 0-10 ps ahead.  The two named deviations
+closed made it worse -- (4) level 3's charge saturating at its own vdsat 144-147 ps, (5) eta's DIBL in the charge's
+threshold 191-198 ps.  A diagnostic along the Meyer-mode trajectory (each terminal's C(x) dx/dt, the conserving class
+against the Meyer class's effective 4 x 4 capacitance): the gate rows agree to 1-13 fC, the turning-on device's drain
+and source part (PMOS at the output's rise: drain +36.5 fC, source -49.7).  Structural: from saturation to vds = 0
+under a held gate Meyer's drain moves Cox vdsat/3 and his source nothing, while a symmetric conserving split with no
+drain share in saturation must reach -Q/2 on each side -- Cox us/2 through the drain, Cox us/6 back through the source
+(PMOS: 35.8 fC).  qpart 0 -> 1 is monotone (232-293 -> 137-140 ps), today's 1 the best.  Today's split is exactly
+Meyer's own drain charge less the remainder he does not conserve, (2/3) coxt ab/(a + b), weighted b^2/(a^2 + b^2):
+that weight is the one principled freedom.  b^8/(a^8 + b^8): 115-121 ps, gold mixed (g1310, gm1, gm2, gm17, ring
+better; gm3, gm6, nand, hussamp worse; gm2's v(4) to pass, gm3's v(30) and gm6's v(12) to fail).  An exponent on the
+whole split cuts 30-60 % only by moving the drain less than Meyer's own capacitance does: a fit, not proposed.
+
+**What.**  Nothing built.  `_mos_gate_charge`'s docstring names the mechanism and the measurements as deviation (8):
+the price of conservation; Meyer's waveforms are the Meyer mode's.  What would reopen it: a gold or measured reference
+that is itself charge-conserving (a BSIM-class or PSP deck against its own simulator), where the remainder's routing
+can be scored rather than fitted.

@@ -3050,7 +3050,29 @@ def _mos_gate_charge(us, ud, phi, coxt, qpart, tag='', mdep=None, sat=None):
     drain's capacitance jumped by ``coxt/3`` at that threshold; (7) inside
     Meyer's sliver (``vds`` and drive both below 25 mV) the rounded drives
     hold up to 6.25 mV of drive on the leading side, so the second side
-    inverts later: there his total is at most 1.5x this one.
+    inverts later: there his total is at most 1.5x this one; (8) the
+    channel's charge is conserved where Meyer's is not, and the difference
+    runs through the drain and source of a device turning on: as its drain
+    falls from saturation to ``vds = 0`` under a held gate, Meyer's
+    capacitances move ``coxt*vdsat/3`` through the drain and nothing
+    through the source, where a symmetric conserving split with no drain
+    share in saturation (``qpart = 1``) must reach ``-Q/2`` on each side:
+    ``coxt*us/2`` through the drain, ``coxt*us/6`` back through the source
+    (the drain's ``-Q b^2/(a^2 + b^2)`` IS Meyer's own drain charge
+    ``-(2/3)*coxt*b^2/(a + b)`` less the remainder Meyer does not
+    conserve, ``(2/3)*coxt*ab/(a + b)``, weighted ``b^2/(a^2 + b^2)``: the
+    weight is the one freedom such a split leaves).  MEASURED (2026-12-05, plan 261 L66; Andreas: "narrow
+    gap"): a 5-stage inverter chain on gm1's level-3 cards lags ngspice's
+    Meyer by 137-140 ps at stage 5, the Meyer mode within 10 ps; along one
+    trajectory the two models' gate currents agree and the turning-on
+    device's drain and source currents part by that remainder.  Not
+    narrowed: ``qpart`` from 0 to 1 is monotone, 1 the best (0: 232-293
+    ps); closing (4) or (5) lags more (144-147, 191-198 ps); the remainder
+    weighted ``b^8/(a^8 + b^8)`` lags 115-121 ps with the gold mixed (gm2's
+    v(4) passes, gm3's v(30) and gm6's v(12) fail); larger cuts move the
+    drain less than Meyer's own capacitance does -- a fit to one chain.
+    The price of conservation: Meyer's waveforms are the Meyer mode's
+    (``mos_charge='meyer'``).
 
     CHAINED: polynomial arms (finite everywhere, no `select` clamp
     needed) and the two removable ``0/0`` at ``a = b = 0`` through
