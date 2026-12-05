@@ -29,3 +29,5 @@ test_timings/*.json
 test_timings/*.csv
 ## the leak detector's reports (its default directory)
 test_timings/leaks/
+## old records packed into archives (41 MB, 15 MB): local like the records
+test_timings/*.tar.xz

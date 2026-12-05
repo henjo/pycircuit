@@ -291,7 +291,7 @@ found it, and say plainly that the mechanism is open.
      **Do NOT also declare it `real` — `OPM` declares it**, and the
      duplicate is a compile error;
   3. `PDK_ROOT=<scratch> PDK=ihp-sg13g2
-     PYTHONPATH=~/local/vacask/lib/vacask/python python3 -m sg13g2tovc`
+     PYTHONPATH=~/local/vacask/lib/vacask/python python3 -m vacask.sg13g2tovc`
      — it rebuilds the PDK *and* compiles the Verilog-A. When it says
      only "Verilog-A compiler error", run `openvaf-r psp103.va` directly
      to see what the error actually was;
@@ -300,8 +300,9 @@ found it, and say plainly that the mechanism is open.
   5. deck syntax is `control … endc` with `elaborate circuit("test")`
      and `analysis op1 op` INSIDE the control block. **One `save` per
      line** — `save a, b` is a syntax error;
-  6. read `op1.raw` with `rawfile.rawread(path).arrs[0]`, which is
-     `(hdr, arr)`; names are in `hdr['varnames']` as `inst.dbg_x`.
+  6. read `op1.raw` with `from vacask import rawfile`, then
+     `rawfile.rawread(path).arrs[0]`, which is `(hdr, arr)`; names are in
+     `hdr['varnames']` as `inst.dbg_x`.
 
   Strobe a whole CHAIN, not one suspect. The last bug here showed six
   quantities matching to seven digits and one not, and the discrepancy
