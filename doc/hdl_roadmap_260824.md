@@ -19179,3 +19179,34 @@ deck/methods by 0.01-0.09 % (toronto Radau 0.3551 -> 0.3559, nand default 1.3787
 gated): summed U / B the deck default 1.0127, Radau 1.0096 (line 1.03); the 33 unmoved deck/methods 0.97-1.03; rich3
 default +16 % (0.73 -> 0.85 s) on +0.5 % steps -- the branch screen's cheap proxy fires twice and the C loop hands back
 (`loop_c:bail:screen`; no warning).  arom at reltol / 10: 12 321 steps (the deck default), 7 895 (Radau).
+
+## 2026-12-05 — 382. FV-R: a non-finite residual ends the Radau transform's Newton at once; its right-hand side prints no numpy warning
+
+**Why.**  Plan 261 L64 SB (the C loops' hand-backs on the gold decks) found rich3 under Radau spending 0.4 s, 16-25 %
+of its run, in one attempt that went non-finite, and a raw numpy "invalid value encountered in add" leaking from
+`_tran_radau._transform_rhs` on the way.  Andreas: "All. Do it" (L64's proposals 1 and 3, the latter "reject at
+once").  Plan 261 L65 FV (tc/plan_l65_fv.md) measured where the time goes first (the transform's loop and the coupled
+fallback wrapped, 27 gold decks x Radau x reltol / {1, 10}): not in the coupled fallback.  The transform's Newton has
+frozen factors, so once a residual is NaN every later update and residual is NaN -- and the loop ran on to `maxiter`
+evaluating the devices at NaN through the per-element walk: rich3 /1 97 iterations, 0.29 s of the 0.40 s; todd3 /10 84.
+Only those two of the 54 runs went non-finite; the coupled Newton then solved both steps (rich3's rejected by the
+error test, todd3's ACCEPTED).
+
+**What.**  `_RadauStages._transform_loop`: a non-finite residual returns False at once (counted
+`radau.transform:nonfinite`), the stages left at the last iterate; the coupled Newton follows as before; the early
+abort and the stall check read that iterate where they read NaN.  `_transform_rhs` under numpy's errstate (overflow and
+invalid ignored): an overflowing right-hand side gives a non-finite update, which the next residual stops on.  No C
+change: radau_tc.c bails at a non-finite right-hand side or a raised flag and hands back, and the Python decides.
+REFUSED, measured: "reject at once" -- the waste was the NaN iterations, not the rescue, and rejecting would have
+thrown away todd3's accepted step.
+
+**Measured.**  27 decks x {Radau /1, /10, deck default /1}: 81 of 81 runs byte-identical to ad79e850 (digest, steps,
+rejections, Newton iterations); the stop fired on rich3 Radau /1 and todd3 Radau /10.  rich3 Radau /1 2.05 ->
+1.78-1.81 s (five interleaved pairs, -13 %), its four numpy warnings -> 0; todd3 Radau /10 0.182 -> 0.129 s.
+
+**Tests.**  test_radau_nonfinite.py (+2): one residual of the transform's loop made NaN mid-run ends the loop at once
+and no residual is made from devices evaluated at NaN (on ad79e850: 88 were); the right-hand side of an infinite and an
+overflowing residual prints no warning (on ad79e850: RuntimeWarning).  Pinned pairs re-recorded after reading their
+twins: "the transform Newton and its C", "the transform loop and its C", "the stage paths' passes and the core's"
+(the Python side moved; the C contract already leaves a stop to the Python).
+

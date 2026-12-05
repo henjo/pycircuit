@@ -299,10 +299,12 @@ def test_every_hand_back_answers_as_the_python():
     a, b, db = _both(bad)
     assert a == b
     _bail(db, 'nonfinite')
-    ## an overflow in the residual: numpy warns
+    ## an overflow in the residual: the C's flags; the Python's loop ends at
+    ## that non-finite residual (counted in both runs), and numpy prints
+    ## nothing (plan 261 L65: it printed from the right-hand side)
     qn = np.where(np.arange(n) % 2, DBL_MAX, -DBL_MAX)
     a, b, db = _both(_seed(), qn=qn)
-    assert a == b and any('overflow' in w[1] or 'invalid' in w[1] for w in a[4]), a[4]
+    assert a == b and db.get('radau.transform:nonfinite') == 1 and not a[4], (a[4], db)
     _bail(db, 'flags')
     ## a singular real factor (its first diagonal entry cancels exactly:
     ## `(gamma/h) 1 + (-(gamma/h))`), the complex one not: numpy's error,

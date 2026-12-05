@@ -103,12 +103,16 @@ def _c_times(C, F1, ep):
 def _transform_rhs(F0, F1, F2, p):
     """The transform's right-hand sides ``-(P[k,0] F0 + P[k,1] F1 + P[k,2]
     F2)``, k = 0, 1 (`p` the six entries).  ONE PLACE for the per-iteration
-    and the frozen solve: a warning their arithmetic gives comes from one
-    line, as before the frozen solve (numpy's warnings are shown once a
-    line)."""
+    and the frozen solve.  Under numpy's errstate with overflow and invalid
+    ignored: a residual too large for its quotients by the step (``P`` is
+    of order ``1/h``) gives an infinite or NaN right-hand side, the update
+    is then non-finite and `_RadauStages._transform_loop` stops at the next
+    residual -- handled, so not numpy's warning to print (one leaked from
+    here on rich3 under Radau, plan 261 L64)."""
     p00, p01, p02, p10, p11, p12 = p
-    rhs0 = -(p00 * F0 + p01 * F1 + p02 * F2)
-    rhs1 = -(p10 * F0 + p11 * F1 + p12 * F2)
+    with np.errstate(over='ignore', invalid='ignore'):
+        rhs0 = -(p00 * F0 + p01 * F1 + p02 * F2)
+        rhs1 = -(p10 * F0 + p11 * F1 + p12 * F2)
     return rhs0, rhs1
 
 
@@ -1761,7 +1765,19 @@ class _RadauStages:
         own limiting state, the residual, the transform's solve (the step's
         frozen factors, `fz`; None: made each iteration), and per stage the
         step, the limiter and its snapshot; the test after the update.
-        `_tran_radau_tc` runs it in C where it serves."""
+        `_tran_radau_tc` runs it in C where it serves.
+
+        A NON-FINITE RESIDUAL ENDS THE LOOP: False at once (counted
+        `radau.transform:nonfinite`), the stages left at the last iterate,
+        whose devices gave it.  The factors are frozen, so a NaN in the
+        residual is a NaN in every later update and residual: the loop
+        cannot converge from there, and it ran on to `maxit` evaluating the
+        devices at NaN -- rich3 under Radau 97 iterations, 0.29 s of a
+        0.40 s attempt; todd3 at reltol / 10 84 (plan 261 L65).  The coupled
+        Newton after it starts from its own seed either way; the early abort
+        and the stall check read the last iterate where they read NaN.  The
+        C bails at that residual (its right-hand side not finite, or a flag
+        raised) and this loop decides."""
         h, iref = ctx.h, ctx.iref
         arr, red, src, tstage, m = (ctx.arr, ctx.red, ctx.src, ctx.tstage,
                                     ctx.m)
@@ -1783,6 +1799,9 @@ class _RadauStages:
                         Ki_all.append(-(arr(self.cir.i(Y[j], epar))
                                         + src(tstage[j])))
             R, _J = self._coupled_stage_system(ctx, qi_all, Ki_all)
+            if not np.isfinite(R).all():
+                _paths.COUNTS['radau.transform:nonfinite'] += 1
+                return False
             dY = fz.solve(R) if fz is not None else self._radau_transform_solve(R, Cr, Gr, h)
             scale = 0.0
             for i in range(3):
