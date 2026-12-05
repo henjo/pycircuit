@@ -2972,27 +2972,38 @@ def _mos_gate_charge(us, ud, phi, coxt, qpart, tag='', mdep=None, sat=None):
     (2026-10-08); rounded it runs.  Meyer spreads that capacitance over
     the same 25 mV (his ``MAGIC_VDS``), so this sits inside deviation (2).
 
-    THE INVERSION STARTS WHERE ``qtr`` ENDS (2026-12-05; Andreas: "Do
-    arom", doc/hdl_roadmap_260824.md, 381).  A rounding of a max that is
-    monotone and ``C1`` lies above it -- this one by up to 6.25 mV, at
-    ``vds = 0`` -- so ``qtr`` ended (``m = 0``) up to 6.25 mV of drive
-    before the inversion began (``max(us, ud) = 0``), and between them the
-    gate had NO capacitance to its channel below 25 mV of ``|vds|``.
-    arom (CircuitSim90), a 672 um MOS capacitor behind ``rsh``, stopped at
-    the time-step floor inside that hole at reltol / 10 (rich3 at reltol /
-    30); the sampled tests stepped over it.  The inversion's drives are
-    now ``us + s`` and ``ud + s``: ``s`` is the rounding's excess at ``vds
-    = 0`` (6.25 mV) on a bump in ``vds`` that is 0, with zero slope, from
-    25 mV -- at least the excess below it -- faded out over 25 mV of
-    ``m``.  So the onset meets ``qtr``'s end at ``vds = 0``, overlaps it by
-    at most 2.2 mV below 25 mV, and from 25 mV of ``|vds|`` or of drive the
-    charge is what it was.  Not by moving ``qtr``'s end instead: that
-    overlapped the inversion at every ``vds``, and the capacitance, which
-    is continuous at threshold from 25 mV (``qtr``'s end slope 2/3 coxt,
-    the inversion's onset slope the same), jumped by 2/3 coxt there; with
-    the onset hard, no shift of ``qtr``'s argument alone is monotone,
-    ``C1`` and exact from 25 mV.  The window returns the charge the earlier
-    onset adds (coxt x 6.25 mV), deviation (7).
+    THE INVERSION STARTS WHERE ``qtr`` ENDS, AT EVERY ``vds`` (2026-12-05;
+    Andreas: "Do arom", then "All. Do it"; doc/hdl_roadmap_260824.md, 381;
+    plan 261 L65).  A rounding of a max that is monotone and ``C1`` lies
+    above it -- this one by up to 6.25 mV, at ``vds = 0`` -- so ``qtr``
+    ended (``m = 0``) up to 6.25 mV of drive before an inversion on the
+    drives themselves began (``max(us, ud) = 0``), and between them the
+    gate had NO capacitance to its channel below 25 mV of ``|vds|``: arom
+    (CircuitSim90), a 672 um MOS capacitor behind ``rsh``, stopped at the
+    time-step floor in that hole at reltol / 10 (rich3 at reltol / 30).
+    So the inversion charge is taken on ROUNDED drives: the leading one is
+    ``m`` itself, the trailing one the leading less the rounded difference
+    of the drives, ``2 habs`` (for the square law the min rounded as ``m``
+    rounds the max) -- so the inversion begins exactly where ``qtr`` ends,
+    with one side (the gate's capacitance there ``qtr``'s end slope, 2/3
+    coxt, on both sides of the point), and the second side follows with
+    zero slope.  The rounded drives are the drives from 25 mV of
+    ``|vds|``.  From 6.25 mV of ``m`` (the drives' own onset lies below
+    it) to 25 mV a ``C1`` window hands the charge over to the inversion on
+    the drives themselves, the old charge, which the rounded one equals
+    from 25 mV of ``|vds|``: from 25 mV of drive the charge is what it
+    was; the channel's split is the drives' own.  With ``sat`` (level 2)
+    the trailing drive falls from the leading one with the rounded
+    ``|vds|`` at the model's rate, and charge and split are taken on these
+    two drives throughout (``sat``'s comment).  The
+    first fix shifted the drives by the rounding's excess on a bump in
+    ``vds``: the onset met ``qtr``'s end at ``vds = 0`` only, overlapped it
+    by up to 2.2 mV elsewhere below 25 mV -- two capacitance jumps of
+    about 2/3 coxt at each such threshold crossing, 4 602 on the gold
+    decks' trajectories (plan 261 L64) -- and its window made the internal
+    source's and drain's own capacitance slightly negative (slowlatch,
+    -3e-15 F).  Not by moving ``qtr``'s end either: that overlapped the
+    inversion at every ``vds``.
 
     THE DEPLETION AND ACCUMULATION CHARGE IS BULK-REFERRED (``mdep``,
     2026-10-10; Andreas: "fix it"): below threshold there is no channel, so
@@ -3010,17 +3021,25 @@ def _mos_gate_charge(us, ud, phi, coxt, qpart, tag='', mdep=None, sat=None):
     are set by ``vgb - von0`` (the gate-bulk bias, the flat-band picture)
     where Meyer's are set by ``vgs - von(vbs)``: the same at zero bulk
     bias in forward mode, apart where ``vbs != 0`` or the device runs in
-    reverse (``mdep``; called without it, the old ``m`` form); (2) Meyer's ``x1.5`` sliver near threshold below ``vds <
-    25 mV`` (his ``MAGIC_VDS`` floor on ``vdsat`` splits the transition
-    capacitance ``3/4 + 3/4``), here the ``vds >= 25 mV`` form; (3) the
+    reverse (``mdep``; called without it, the old ``m`` form); (2) Meyer's
+    gate capacitance jumps at threshold below 25 mV of ``vds`` (at ``vds =
+    0`` from 2/3 Cox to Cox, his ``MAGIC_VDS`` floor on ``vdsat`` splitting
+    the transition capacitance ``3/4 + 3/4``); here it is continuous, from
+    ``qtr``'s 2/3 coxt up to his coxt as the second side inverts; (3) the
     threshold's body effect gives transcapacitances to the bulk Meyer has
     not; (4) the square-law triode saturates at ``vds = us`` unless the
     caller passes the model's own ``vdsat`` (``sat``): level 2 does
     (2026-10-10, the ring 3.6 % -> 1.8 % from ngspice; that vdsat floored
-    at Meyer's 25 mV MAGIC_VDS, rounded C1, as his are), level 3 does not
-    yet -- its ``vdsat`` has kinks (the ``von`` clamp, the regions) the
-    charge then inherits, and gm3 and jge collapsed their step on it;
-    level 1's is ``us`` exactly; (5) level 3's threshold is taken
+    at Meyer's 25 mV MAGIC_VDS, rounded C1, as his are) -- and below 25 mV
+    of drive its drain drive falls at least as fast as the square law's
+    (2026-12-05, plan 261 L65): with that floor a device was in triode AT
+    its threshold wherever ``vds`` was below the floored vdsat, both sides
+    inverted at once, and the gate's capacitance jumped there (Meyer's
+    does: his triode at threshold), up to 18 % of nand's at 25 mV of
+    ``vds``; level 3 does not pass it yet -- its ``vdsat`` has kinks (the
+    ``von`` clamp, the regions) the charge then inherits, and gm3 and jge
+    collapsed their step on it; level 1's is ``us`` exactly; (5) level 3's
+    threshold is taken
     without ``eta``'s drain-induced lowering, which in a charge would make
     the drain's own capacitance negative (see `_mos3_analog`), so its
     regions sit ``etal*vds`` from Meyer's; (6) the channel's split starts
@@ -3029,10 +3048,9 @@ def _mos_gate_charge(us, ud, phi, coxt, qpart, tag='', mdep=None, sat=None):
     (``a^2 + b^2``) on -- where Meyer gives the whole transition
     capacitance to the side that inverts first, and taken at once the
     drain's capacitance jumped by ``coxt/3`` at that threshold; (7) inside
-    Meyer's sliver (``vds`` and drive both below 25 mV) the window that
-    returns the earlier onset's charge lowers the gate's capacitance --
-    to 0.625 coxt at ``vds = 0`` where Meyer's is coxt -- so there his total
-    is at most 1.61x this one (1.5x before, his ``MAGIC_VDS`` alone).
+    Meyer's sliver (``vds`` and drive both below 25 mV) the rounded drives
+    hold up to 6.25 mV of drive on the leading side, so the second side
+    inverts later: there his total is at most 1.5x this one.
 
     CHAINED: polynomial arms (finite everywhere, no `select` clamp
     needed) and the two removable ``0/0`` at ``a = b = 0`` through
@@ -3046,16 +3064,13 @@ def _mos_gate_charge(us, ud, phi, coxt, qpart, tag='', mdep=None, sat=None):
     habs = v(sympy.Piecewise((hx * hx / 0.025 + 0.00625, hx * hx < 0.0125 ** 2),
                              (_maxc(hx, -hx), True)), 'qgabs')
     m = v((us + ud) / 2.0 + habs, 'qgm')
-    ## (THE INVERSION STARTS WHERE `qtr` ENDS, 2026-12-05: its drives moved
-    ## by the rounding's excess at vds = 0 on a bump in vds, 0 with zero
-    ## slope from 25 mV, faded out over 25 mV of m -- the docstring)
-    tt = v(hx * hx / 0.0125 ** 2, 'qgtt')
-    bump = v(sympy.Piecewise((0.00625 * (1.0 - tt) * (1.0 - tt), tt < 1.0), (0.0, True)), 'qgbump')
-    tw = v(_minc(_maxc(m / 0.025, 0.0), 1.0), 'qgtw')
-    win = v(1.0 - tw * tw * (3.0 - 2.0 * tw), 'qgwin')
-    shift = v(bump * win, 'qgshift')
-    a = v(_maxc(us + shift, 0.0), 'qga')
-    b = v(_maxc(ud + shift, 0.0), 'qgb')
+    ## THE INVERSION ON ROUNDED DRIVES (2026-12-05, plan 261 L65; the
+    ## docstring): the leading drive `m` itself, whose 0 is `qtr`'s end (its
+    ## tie to the clamp's 0, which `qtr` holds there), the trailing one less
+    ## than it -- by the rounded difference of the drives, `2 habs` (the min
+    ## rounded as `m` rounds the max), or with `sat` by the rounded |vds|
+    ## times the drive's own fall per volt
+    lead = v(_maxc(0.0, m), 'qglead')
     if sat is not None:
         ## SATURATION AT THE MODEL'S OWN vdsat (2026-10-10; Andreas: "1
         ## first").  The square-law charge saturates where the drain-side
@@ -3063,34 +3078,58 @@ def _mos_gate_charge(us, ud, phi, coxt, qpart, tag='', mdep=None, sat=None):
         ## SPICE's, saturate at the model's `vdsat`, which body effect and
         ## velocity saturation put well below it: past it the drain side
         ## kept a Miller capacitance Meyer's has not (the CircuitSim90 ring
-        ## ran 3.6 % slower than ngspice on the same deck).  Forward, the
-        ## drain drive is scaled to reach 0 at vdsat, `b = a (1 - vds/vdsat)`;
-        ## reverse, its mirror; the two blended over |vds| < 25 mV by a C1
-        ## smoothstep (Meyer's MAGIC_VDS band), so no capacitance jumps where
-        ## the mode flips.  Level 1's vdsat IS `vgs - von`: not passed there;
-        ## level 3's has kinks the charge would inherit (gm3, jge collapsed
-        ## their step): not passed there yet.
+        ## ran 3.6 % slower than ngspice on the same deck).  The trailing
+        ## drive falls from the leading one at `rho` per volt of |vds|, `rho
+        ## = lead/vdsat` of the LEADING side -- forward's and reverse's
+        ## blended by a C1 smoothstep over 25 mV of `us - ud` (the same as
+        ## over |vds| where the two thresholds agree; where the body effect
+        ## parts them, the side that leads: weighted by vds, e1480's source
+        ## vdsat, kinked at its own threshold, kinked the charge with the
+        ## drain half a volt ahead) -- so it reaches 0 at vdsat; the
+        ## channel's split oriented by vds over its rounded magnitude.
+        ## Level 1's vdsat IS `vgs - von`: not passed there; level 3's has
+        ## kinks the charge would inherit (gm3, jge collapsed their step):
+        ## not passed there yet.  (Until 2026-12-05 two ARMS, forward `(a, a
+        ## (1 - vds/vdsat))` and reverse, blended as drives: an arm whose
+        ## side was off was zero, so with one side off inside 25 mV of vds
+        ## the charge was the blend weight's share -- 0.65 at 5 mV -- and
+        ## the reverse arm's leading drive started where the drain inverted,
+        ## with a kink; e1480's 7 um oxide puts its drain's threshold half a
+        ## volt above its source's at 5 mV of vds.)
         vds, vdsf, vdsr = sat
 
-        ## THE vdsat THE ARMS DIVIDE BY IS FLOORED AT MEYER'S MAGIC_VDS
+        ## THE vdsat `rho` DIVIDES BY IS FLOORED AT MEYER'S MAGIC_VDS
         ## (2026-10-10; Andreas: "investigate and fix"), rounded C1: 25 mV
         ## at vdsat = 0, vdsat itself from 50 mV on.  Floored at 1 uV, the
-        ## forward arm in REVERSE (vds < 0, its weight 0.34 at -5 mV) is
-        ## `a0 (1 + |vds|/vdsat)`, which sweeps through thousands of `a0`
-        ## as the forward vdsat leaves 0 near threshold: voter25 at 125 C
+        ## forward arm in REVERSE (vds < 0, its weight 0.34 at -5 mV) was
+        ## `a0 (1 + |vds|/vdsat)`, which swept through thousands of `a0`
+        ## as the forward vdsat left 0 near threshold: voter25 at 125 C
         ## put 1.06e-17 C (a pF) into 2.9 uV of one PMOS's gate drive, its
         ## Newton cycled on it at a 1e-16 s step, and the run crawled at
         ## 40.04 ns.  Meyer's own capacitances floor vdsat there.
         def floored(vd, name):
             vd = _maxc(vd, 0.0)
             return v(sympy.Piecewise((0.025 + vd * vd / 0.1, vd < 0.05), (vd, True)), name)
-        a0, b0 = a, b
-        af, bf = a0, v(_maxc(a0 * (1.0 - vds / floored(vdsf, 'qgvf')), 0.0), 'qgbf')
-        ar, br = v(_maxc(b0 * (1.0 + vds / floored(vdsr, 'qgvr')), 0.0), 'qgar'), b0
-        su = v(_minc(_maxc((vds + 0.025) / 0.05, 0.0), 1.0), 'qgsu')
+
+        ## NEAR THRESHOLD THE TRAILING DRIVE FALLS AT LEAST AS THE SQUARE
+        ## LAW'S (2026-12-05, plan 261 L65): `rho` gains (1 - lead/25 mV)^2
+        ## -- 1 at the threshold, 0 with zero slope from 25 mV of drive.
+        ## With the floored vdsat alone a device below that vdsat was in
+        ## triode AT its threshold, both sides inverted at once and the
+        ## gate's capacitance jumped there (nand, 18 % at 25 mV of vds).
+        ## And `lead - avs rho` is negative at lead = 0: the clamp has no tie
+        ## at a drive of exactly 0, where `max(a k, 0)` with k < 0 took
+        ## `k da` (g1310's Cgg -5.6 pF at its vto).
+        lowt = v(1.0 - _minc(lead / 0.025, 1.0), 'qglowt')
+        su = v(_minc(_maxc((hx + 0.0125) / 0.025, 0.0), 1.0), 'qgsu')
         sw = v(su * su * (3.0 - 2.0 * su), 'qgsw')
-        a = v(sw * af + (1.0 - sw) * ar, 'qgas')
-        b = v(sw * bf + (1.0 - sw) * br, 'qgbs')
+        avs = v(sympy.Piecewise((vds * vds / 0.05 + 0.0125, vds * vds < 0.025 ** 2),
+                                (_maxc(vds, -vds), True)), 'qgavs')
+        rho = v(sw * lead / floored(vdsf, 'qgvf') + (1.0 - sw) * lead / floored(vdsr, 'qgvr')
+                + lowt * lowt, 'qgrho')
+        trail = v(_maxc(lead - avs * rho, 0.0), 'qgtrail')
+    else:
+        trail = v(_maxc(lead - 2.0 * habs, 0.0), 'qgtrail')
     md = m if mdep is None else v(mdep, 'qgmd')
     qdep = v(sympy.Piecewise((coxt * (md + 0.5 * phi), md <= -phi),
                              (-coxt * md * md / (2.0 * phi), md <= 0.0),
@@ -3098,18 +3137,13 @@ def _mos_gate_charge(us, ud, phi, coxt, qpart, tag='', mdep=None, sat=None):
     qtr = v(sympy.Piecewise((-coxt * phi / 6.0, m <= -0.5 * phi),
                             (2.0 / 3.0 * coxt * (m + m * m / phi), m <= 0.0),
                             (0.0, True)), 'qtr')
-    sab = v(a + b, 'qgsab')
-    qinv = v(2.0 / 3.0 * coxt * (sab - _safe_div(a * b, sab, 1e-30)), 'qginv')
-    qdwd = v(-2.0 / 15.0 * coxt * ((2.0 * a + 3.0 * b)
-                                   - _safe_div(a * b * (3.0 * a + 2.0 * b),
-                                               sab * sab, 1e-30)), 'qdwd')
-    qg = v(qdep + qtr + qinv, 'qgate')
+    slt = v(lead + trail, 'qgslt')
+    qrnd = v(2.0 / 3.0 * coxt * (slt - _safe_div(lead * trail, slt, 1e-30)), 'qgrnd')
     ## (Meyer's split, made smooth 2026-10-10: the drain's weight
     ## b^2/(a^2 + b^2) -- 0 in saturation, 1/2 at vds = 0, symmetric -- with
     ## a ZERO slope at the saturation edge; the earlier -(Q(a,b) - Q(a,0) +
     ## Q(b,0))/2 had slope -coxt/3 there, a Cox/3 jump in Cdd that stalled
     ## gm17's Newton at a small step)
-    qdml = v(-qinv * _safe_div(b * b, a * a + b * b, 1e-30), 'qdml')
     ## (the split starts at 1/2 where inversion starts, 2026-10-10: halved,
     ## like qtr's image below threshold, and the split above from a drive
     ## of 25 mV on, by h = 1 - (1 - s)^2, s = (a^2 + b^2)/(25 mV)^2 up to 1
@@ -3120,10 +3154,39 @@ def _mos_gate_charge(us, ud, phi, coxt, qpart, tag='', mdep=None, sat=None):
     ## gm17's Newton stalled on it at a 1e-16 s step.  Not by moving qtr's
     ## image instead: a vds-dependent share of that charge put a
     ## drain-source capacitance into OFF devices, and gm17 grew an unstable
-    ## 85 fs mode)
-    son = v(_minc((a * a + b * b) / 0.025 ** 2, 1.0), 'qgson')
-    hon = v(1.0 - (1.0 - son) * (1.0 - son), 'qgon')
-    qdch = v(-0.5 * qinv + hon * (qdwd + qpart * (qdml - qdwd) + 0.5 * qinv), 'qdch')
+    ## 85 fs mode.  The split is of the charge it is taken on, the half of
+    ## the rest each side's: at vds = 0 the two halves exactly)
+    def split(x, y, q, nm):
+        ## the drain's charge less its half, source drive x, drain drive y
+        sxy = v(x + y, nm + 'sxy')
+        qdwd = v(-2.0 / 15.0 * coxt * ((2.0 * x + 3.0 * y)
+                                       - _safe_div(x * y * (3.0 * x + 2.0 * y),
+                                                   sxy * sxy, 1e-30)), nm + 'wd')
+        qdml = v(-q * _safe_div(y * y, x * x + y * y, 1e-30), nm + 'ml')
+        son = v(_minc((x * x + y * y) / 0.025 ** 2, 1.0), nm + 'son')
+        hon = v(1.0 - (1.0 - son) * (1.0 - son), nm + 'on')
+        return v(hon * (qdwd + qpart * (qdml - qdwd) + 0.5 * q), nm)
+    if sat is not None:
+        ## (the drain trailing forward: oriented by the rounded sign of vds,
+        ## 0 at vds = 0 -- with the split's slope there the arms' had)
+        qinv = qrnd
+        dev = v(vds / avs * split(lead, trail, qrnd, 'qdr'), 'qdv')
+    else:
+        ## (handed over to the inversion on the drives themselves, the old
+        ## charge, by a C1 smoothstep from 6.25 mV of `m` -- the drives' own
+        ## onset lies below it -- to 25 mV: the rounded drives are the drives
+        ## from 25 mV of |vds|, and from 25 mV of drive the charge is what it
+        ## was; the split the drives' own)
+        a = v(_maxc(us, 0.0), 'qga')
+        b = v(_maxc(ud, 0.0), 'qgb')
+        sab = v(a + b, 'qgsab')
+        qch = v(2.0 / 3.0 * coxt * (sab - _safe_div(a * b, sab, 1e-30)), 'qgch')
+        tw = v(_minc(_maxc((m - 0.00625) / 0.01875, 0.0), 1.0), 'qgtw')
+        wh = v(tw * tw * (3.0 - 2.0 * tw), 'qgwh')
+        qinv = v(wh * qch + (1.0 - wh) * qrnd, 'qginv')
+        dev = split(a, b, qch, 'qdv')
+    qg = v(qdep + qtr + qinv, 'qgate')
+    qdch = v(-0.5 * qinv + dev, 'qdch')
     qd = v(qdch - 0.5 * qtr, 'qdrain')
     qs = v(-qinv - qdch - 0.5 * qtr, 'qsource')
     return qg, qd, qs

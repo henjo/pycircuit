@@ -77,9 +77,9 @@ def test_level1_gate_capacitances_are_meyers_where_claimed():
     inversion; source/drain/bulk split exactly in inversion; below
     threshold the charge follows `vgs`, so Meyer's gate-bulk capacitance
     reads against the source (the total and `Cgd` unchanged); and in
-    Meyer's 25 mV sliver his total is at most 1.61x this one -- 1.5x, his
-    `MAGIC_VDS`, until the inversion's onset moved to `qtr`'s end there
-    (2026-12-05, deviation (7): the window returning its charge)."""
+    Meyer's 25 mV sliver his total is at most 1.5x this one on this grid
+    (1.81x on a 0.2 mV one; deviations (2) and (7)) -- 1.61x while the
+    inversion's drives were shifted to meet `qtr`'s end (2026-12-05)."""
     e = _device(eh.MosLevel1GateChargeHdl)
     worst_ratio, n_sliver, n_exact = 1.0, 0, 0
     for vgs in np.linspace(-1.5, 3.0, 181):
@@ -101,7 +101,7 @@ def test_level1_gate_capacitances_are_meyers_where_claimed():
                 assert cgd == pytest.approx(mgd, rel=0, abs=1e-12 * COX)
                 assert cgs + cgb == pytest.approx(mgs + mgb, rel=0, abs=1e-12 * COX)
     assert n_sliver > 20 and n_exact > 900
-    assert worst_ratio <= 1.61, worst_ratio
+    assert worst_ratio <= 1.51, worst_ratio
     print(f'Meyer sliver: {n_sliver} points, his total at most {worst_ratio:.3f}x')
 
 
@@ -194,9 +194,11 @@ def _loop(e, n):
 def test_a_closed_loop_returns_no_charge_where_meyer_does():
     """Drive the terminals round a closed loop crossing every region and
     integrate the gate current, `sum C_gx dV_x`: this model's is the
-    quadrature's error alone -- it shrinks with the step (the capacitances
-    jump at threshold, so first order) -- where Meyer's converges to a net
-    charge, the reason for the stage."""
+    quadrature's error alone -- it shrinks with the step, faster than
+    first order since the capacitances are continuous through threshold
+    (6.7e-4 -> 2.3e-6 Cox from 1 000 to 16 000 intervals; 1.4e-3 -> 9e-6
+    while they jumped there) -- where Meyer's converges to a net charge,
+    the reason for the stage."""
     e = _device(eh.MosLevel1GateChargeHdl)
     coarse, fine = _loop(e, 1000), _loop(e, 16000)
     assert abs(fine[0]) <= abs(coarse[0]) / 5, (coarse, fine)
@@ -334,26 +336,153 @@ def test_the_capacitances_are_continuous_where_one_side_crosses_threshold(cls, q
 
 
 
-@pytest.mark.parametrize('cls', [eh.MosLevel1GateChargeHdl, eh.MosLevel2GateChargeHdl,
-                                 eh.MosLevel3GateChargeHdl])
-def test_the_gate_has_capacitance_through_threshold_below_25_mv_of_vds(cls):
-    """Below 25 mV of `vds` the rounded `max(us, ud)` lies above the max
-    (6.25 mV at `vds = 0`), so `qtr` ended before the inversion began and
-    between them the gate had NO capacitance -- a band the 25 mV grids
-    above step over; arom's MOS capacitor stopped its run at the time-step
-    floor in it (2026-12-05).  The inversion now starts where `qtr` ends:
-    on a 0.1 mV grid through threshold the gate's capacitance stays above
-    0.4 Cox there (0.49 at the least), and from 25 mV, where the model is
-    unchanged, it stays continuous through threshold (the earlier onset's
-    bump is 0 there)."""
-    e = _device(cls)
-    vgs = np.arange(VTO - 0.04, VTO + 0.04, 1e-4)
-    for vds in (0.0, 0.005, -0.005, 0.0125, 0.02, 0.025, 0.05):
-        cgg = np.array([_C(e, vds, vg, 0.0, 0.0)[G, G] for vg in vgs]) / COX
-        if abs(vds) < 0.025:
-            assert cgg.min() > 0.4, (vds, cgg.min(), vgs[cgg.argmin()] - VTO)
-        else:
-            assert np.max(np.abs(np.diff(cgg))) < 0.01, (vds, np.max(np.abs(np.diff(cgg))))
+#: gold-deck cards (CircuitSim90; the gate charge's parameters): nand's level 2
+#: (nfs: von's subthreshold term), slowlatch's level 3 behind `rsh` (internal
+#: drain and source), g1310's level 2 (no nfs: the drive is exactly 0 at vto)
+NAND = {'vto': 0.62249, 'kp': 6.32664e-05, 'u0': 1215.74, 'gamma': 0.639243, 'phi': 0.31, 'tox': 2.25e-08,
+        'nsub': 1.066e+16, 'xj': 9e-07, 'nfs': 4551680000000.0, 'vmax': 177269.0, 'ucrit': 174667.0,
+        'uexp': 0.04612355, 'neff': 4.6883, 'nss': 3e10, 'tpg': 1.0, 'w': 5e-06, 'l': 1.25e-06, 'qpart': 1.0}
+SLOWLATCH = {'vto': 1.20269, 'u0': 701.737, 'gamma': 1.74402, 'phi': 0.810335, 'tox': 3.15e-08,
+             'nsub': 1.11136e+17, 'xj': 3e-07, 'nfs': 1812110000000.0, 'eta': 0.399308, 'theta': 0.0605549,
+             'vmax': 187637.0, 'kappa': 0.02, 'w': 1e-04, 'l': 2e-06, 'rsh': 40.791, 'qpart': 1.0}
+G1310 = {'vto': 0.7746, 'kp': 4.958e-05, 'u0': 600.0, 'gamma': 1.3, 'phi': 0.7283, 'tox': 5.67e-08, 'nsub': 1.8e+16,
+         'ucrit': 201000.0, 'uexp': 0.2715, 'utra': 2.0, 'neff': 1.0, 'tpg': 1.0, 'w': 8.4582e-05, 'l': 4.4196e-06,
+         'qpart': 1.0}
+
+
+def _card(cls, card):
+    e = cls(*[Node(n) for n in 'dgsb'], **card)
+    e.update_iparv()
+    return e, [str(n) for n in e.nodes]
+
+
+def _Cx(e, names, vd, vg):
+    """C with the drain (internal one too) at `vd`, the gate at `vg`, the rest at 0."""
+    x = np.zeros(len(names))
+    for n, val in (('d', vd), ('di', vd), ('g', vg)):
+        if n in names:
+            x[names.index(n)] = val
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore')
+        return np.asarray(e.C(x, defaultepar), float)
+
+
+@pytest.mark.parametrize('which', ['level1', 'level2', 'level3', 'nand-level2', 'slowlatch-level3'])
+def test_the_capacitances_are_continuous_through_threshold_at_every_vds(which):
+    """Through threshold at every `vds`, inside Meyer's 25 mV band too,
+    no capacitance jumps: the largest step between neighbours of a 0.25 mV
+    `vgs` grid, cut 50 times, spreads over the cuts (a slope), where a jump
+    keeps the whole step in one.  Inside the band the inversion's onset
+    lagged `qtr`'s end, then (2026-12-05) led it by up to 2.2 mV -- two
+    jumps of about 2/3 coxt at every such crossing, 4 602 on the gold
+    decks' trajectories (plan 261 L64); with level 2 its arms' leading
+    drives started with kinks there, and from 25 mV of `vds` it was in
+    triode at threshold (nand: 18 % of Cgg at 25 mV).  And the gate keeps
+    its capacitance through threshold (arom's hole: none at all for 6.25
+    mV of drive below 25 mV of `vds`), never negative."""
+    if which in ('level1', 'level2', 'level3'):
+        cls = {'level1': eh.MosLevel1GateChargeHdl, 'level2': eh.MosLevel2GateChargeHdl,
+               'level3': eh.MosLevel3GateChargeHdl}[which]
+        e, names = _card(cls, {"vto": VTO, "kp": 5e-5, "tox": TOX, "w": W, "l": L, "phi": PHI})
+    else:
+        cls, card = {'nand-level2': (eh.MosLevel2GateChargeHdl, NAND),
+                     'slowlatch-level3': (eh.MosLevel3GateChargeHdl, SLOWLATCH)}[which]
+        e, names = _card(cls, card)
+    ## (the threshold from the gate's capacitance to the source at vds = 0.1
+    ## V: below it `qtr`'s, rising to 2/3 coxt there, flat in saturation above)
+    dn = names.index('di' if 'di' in names else 'd')
+    sn = names.index('si' if 'si' in names else 's')
+    probe = np.arange(-5.0, 2.5, 1e-3)
+    cgs = np.array([-_Cx(e, names, 0.1, vg)[1, sn] for vg in probe])
+    von = probe[np.argmax(cgs >= 0.99 * cgs.max())]
+    for vds in (0.0, 0.005, -0.005, 0.01, -0.01, 0.0125, 0.02, -0.02, 0.0249, 0.025, 0.05):
+        g = np.arange(von - 0.06, von + 0.04, 2.5e-4)
+        Cs = np.array([_Cx(e, names, vds, vg) for vg in g])
+        ## (the grid crosses the threshold: the gate-channel capacitance moves
+        ## from the transition's to the channel's across it)
+        cgch = -(Cs[:, 1, dn] + Cs[:, 1, sn])
+        assert cgch[:40].max() < 0.9 * cgch[-40:].min() or cgch[:40].min() > 1.1 * cgch[-40:].max() \
+            or abs(vds) < 0.025, (which, vds)
+        scale = np.abs(Cs).max()
+        steps = np.abs(np.diff(Cs, axis=0))
+        k, i, j = np.unravel_index(np.argmax(steps), steps.shape)
+        coarse = steps[k, i, j] / scale
+        cut = np.linspace(g[k], g[k + 1], 51)
+        sub = np.array([_Cx(e, names, vds, vg)[i, j] for vg in cut])
+        fine = np.abs(np.diff(sub)).max() / scale
+        assert coarse < 2e-3 or fine <= 0.2 * coarse, (which, vds, names[i], names[j], g[k], coarse, fine)
+        assert Cs[:, 1, 1].min() >= -1e-9 * scale, (which, vds, Cs[:, 1, 1].min())
+        if which == 'level1' and abs(vds) < 0.025:
+            assert (Cs[:, 1, 1] / COX).min() > 0.4, (vds, (Cs[:, 1, 1] / COX).min())
+
+
+def test_level2_s_gate_charge_rises_through_threshold_with_its_drain_far_above():
+    """e1480's level 2 (CircuitSim90; a 7 um oxide): the body effect puts
+    the drain's threshold half a volt above the source's at 5 mV of `vds`.
+    Level 2's charge was two ARMS blended over 25 mV of `vds`, forward and
+    reverse, each tying its trailing drive to its leading one: with the
+    drain off the reverse arm was zero and the charge the blend weight's
+    share (0.65 at 5 mV), and an inversion handed over to those arms where
+    the drain inverts made the gate's capacitance -8.8 fF there, ten times
+    its own size (plan 261 L65, the seam sweep).  Through both thresholds
+    the gate's capacitance stays positive and no capacitance jumps."""
+    from pycircuit._testing import benchdata
+    from pycircuit.circuit import circuit, spice_import
+    path = benchdata.spice_data('Netlists/CircuitSim90/MOS2/e1480.cir')
+    if path is None:
+        pytest.skip('benchmark data not fetched (benchmarks/fetch_spice_suite.py)')
+    circuit.default_toolkit = circuit.numeric
+    e = spice_import.import_netlist(path).circuit.elements['x2:mn1']
+    names = [str(n) for n in e.nodes]
+    g = names.index('g')
+    for vds in (0.005, -0.005, 0.0125):
+        vg = np.arange(-4.3, -2.3, 2.5e-4)
+        ## (the gate's row: the junctions' 54 nF would hide it in the matrix)
+        Cs = np.array([_Cx(e, names, vds, v)[g] for v in vg])
+        scale = np.abs(Cs).max()
+        assert Cs[:, g].min() > 0.0, (vds, Cs[:, g].min())
+        steps = np.abs(np.diff(Cs, axis=0))
+        k, j = np.unravel_index(np.argmax(steps), steps.shape)
+        coarse = steps[k, j] / scale
+        cut = np.linspace(vg[k], vg[k + 1], 51)
+        sub = np.array([_Cx(e, names, vds, v)[g, j] for v in cut])
+        fine = np.abs(np.diff(sub)).max() / scale
+        assert coarse < 2e-3 or fine <= 0.2 * coarse, (vds, names[j], vg[k], coarse, fine)
+
+
+def test_the_internal_source_and_drain_keep_a_positive_capacitance():
+    """slowlatch's level 3, behind `rsh`, through threshold inside the 25
+    mV band: the internal drain's and source's own capacitances stay
+    non-negative -- the window that shifted the inversion's drives made
+    them -1.8 % of the device's largest there (2026-12-05, plan 261 L64)."""
+    e, names = _card(eh.MosLevel3GateChargeHdl, SLOWLATCH)
+    di, si = names.index('di'), names.index('si')
+    for vds in (0.002, -0.002, 0.005, -0.005, 0.01, -0.01, 0.0125, -0.0125):
+        for vg in np.arange(1.1, 1.4, 5e-4):
+            C = _Cx(e, names, vds, vg)
+            assert min(C[di, di], C[si, si]) >= -1e-9 * np.abs(C).max(), (vds, vg, C[di, di], C[si, si])
+
+
+@pytest.mark.parametrize('case', ['g1310-level2-drive', 'level3-drain-at-threshold'])
+def test_at_a_drive_of_exactly_zero_the_capacitances_are_their_limits(case):
+    """On the exact set a clamp ties on -- a gate drive of exactly 0.0, which
+    a held bias reaches (g1310's level 2 at its `vto` with the bulk at the
+    source; a drain at the threshold exactly) -- the capacitances are their
+    limits from either side: level 2's saturation clamp `max(a k, 0)` with
+    k < 0 took `k da` there (Cgg -5.6 pF against +0.15 pF), and the
+    inversion's onset and `qtr`'s end both took the point (Cgd doubled)."""
+    if case == 'g1310-level2-drive':
+        e, names = _card(eh.MosLevel2GateChargeHdl, G1310)
+        vd, vg = 1.0, G1310['vto']
+    else:
+        e, names = _card(eh.MosLevel3GateChargeHdl,
+                         {"vto": VTO, "kp": 5e-5, "tox": TOX, "w": W, "l": L, "phi": PHI})
+        vd, vg = -0.2, VTO - 0.2
+    at = _Cx(e, names, vd, vg)
+    for dv in (-1e-9, 1e-9):
+        np.testing.assert_allclose(at, _Cx(e, names, vd, vg + dv), rtol=0,
+                                   atol=1e-6 * np.abs(at).max())
+
 
 def test_level2_s_saturation_floor_is_meyer_s_not_a_microvolt():
     """Level 2's gate charge divides its drives by the model's vdsat
@@ -382,7 +511,10 @@ def test_level2_s_saturation_floor_is_meyer_s_not_a_microvolt():
     with warnings.catch_warnings():
         warnings.simplefilter('ignore')
         dq = np.asarray(e.q(x2, ep), float) - np.asarray(e.q(x1, ep), float)
-    ## (a few fF across 2.9 uV, 1e-20 C: measured 2.6e-20; and not to C's
-    ## first order -- the gate's own capacitance still jumps ~0.4 coxt
-    ## here, the band's near-threshold gap, the docstring's deviation (2))
+    ## (a few fF across 2.9 uV, 1e-20 C: measured 2.4e-20 -- and the
+    ## capacitance's to first order, 1.5e-27 C apart)
     assert np.max(np.abs(dq)) < 1e-19, np.max(np.abs(dq))
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore')
+        Cm = 0.5 * (np.asarray(e.C(x1, ep), float) + np.asarray(e.C(x2, ep), float))
+    assert np.max(np.abs(dq - Cm @ (x2 - x1))) <= 1e-3 * np.max(np.abs(dq))

@@ -19210,3 +19210,69 @@ overflowing residual prints no warning (on ad79e850: RuntimeWarning).  Pinned pa
 twins: "the transform Newton and its C", "the transform loop and its C", "the stage paths' passes and the core's"
 (the Python side moved; the C contract already leaves a stop to the Python).
 
+## 2026-12-05 — 383. FV-Q: the MOS gate charge continuous through threshold at every vds -- near threshold the inversion on rounded drives; level 2 not in triode at its threshold; no wrong derivative at a drive of exactly 0
+
+**Why.**  Plan 261 L64 SB swept every device model the gold decks use on a 0.25 mV grid: after AR (381) no hole on any
+trajectory, but inside 25 mV of |vds| the gate's capacitance still jumped at every threshold crossing -- 4 602 jumps
+within 25 mV of the gold decks' trajectories (levels 2 and 3, 15 decks; median 0.35-0.39 of the local scale, at most
+0.73 / 1.12) -- and AR's window made the internal drain's and source's own capacitance slightly negative (slowlatch,
+-3e-15 F); level 2 jumped at threshold from 25 mV too (57 on mux8, nand, ring; nand 18 % of Cgg at 25 mV of vds); and
+level 2's saturation clamp `max(a0 (1 - vds/vdsat), 0)` took the derivative `(1 - vds/vdsat) da0` at a drive of
+exactly 0.0, where that factor is negative (g1310 at its vto, bulk at the source: Cgg -5.6 pF against +0.15 pF either
+side).  Andreas: "All. Do it" (L64's proposals 2, 4 and 5).  Plan 261 L65 FV (tc/plan_l65_fv.md).
+
+**What.**  `_mos_gate_charge`.  The sliver's jumps had two causes: the inversion's onset was the hard drives' while
+`qtr` ends at the rounded max `m` (coincident only at vds = 0: AR's shift met it there and overlapped it by up to 2.2 mV
+elsewhere); and at the onset both sides may start at once (at vds = 0 the drives are equal), an onset slope of coxt
+against `qtr`'s end slope 2/3 coxt.  Now near threshold the inversion charge is taken on ROUNDED drives: the leading
+one `m` itself (`maxc(0, m)`: the tie to 0, which `qtr` holds), the trailing one the leading less the rounded
+difference `2 habs` (the min rounded as `m` rounds the max) -- the inversion begins exactly where `qtr` ends, with one
+side, and the second follows with zero slope.  A C1 smoothstep hands over to the old charge on the drives themselves
+from 6.25 mV of `m` (the drives' own onset lies below it) to 25 mV, and the rounded drives are the drives from 25 mV of
+|vds|: from 25 mV of drive or of |vds| the charge is the old one.  The channel's split is the drives' own.  AR's shift,
+bump and window are gone.  Level 2 (`sat`) drops its two ARMS (forward `(a, a (1 - vds/vdsat))` and reverse, blended as drives over |vds| < 25
+mV): an arm whose side was off was zero, so with one side off the charge was the blend weight's share (0.65 at 5 mV),
+and the reverse arm's leading drive started where the drain inverted, with a kink.  Its trailing drive now falls from
+the rounded leading one by the rounded |vds| times `rho = lead / vdsat` of the leading side (forward's and reverse's
+blended over 25 mV of `us - ud`), plus (1 - lead / 25 mV)^2 -- the square law's 1 at threshold, 0 with zero slope from
+25 mV of drive -- so no device is in triode at its threshold below its floored vdsat (L64 put those jumps down to
+vdsat's kink at von; measured, the kink's effect is proportional to the drive and vanishes at the onset -- it was the
+25 mV floor itself); charge and split are taken on these two drives everywhere, the split oriented by vds over its
+rounded magnitude.  From 25 mV of |vds| and of drive this is the arms' charge; `lead - avs rho` is negative at a drive
+of 0, so the clamp has no tie there.  Two intermediate designs were measured and dropped: handing over to the arms
+once both sides were inverted made e1480's gate capacitance -8.8 fF (its 7 um oxide puts the drain's threshold half a
+volt above the source's at 5 mV of vds, where the arms were at 0.65 of the charge) -- found by L64's seam sweep, not by
+the cards; and weighting the vdsats by vds left a 0.5 % jump there (the source's vdsat, kinked at its threshold, 35 %
+of the weight with the drain leading).  Deviations (2), (4), (7)
+rewritten: Meyer's total in his 25 mV sliver at most 1.5x this one on the tests' grid (1.81x on a 0.2 mV grid; 1.61x /
+1.94x under AR).
+
+**Measured.**  (a) Through threshold on a 0.05 mV grid at 18 vds (-50 mV .. 1 V), the largest step of any capacitance
+relative to the device's largest: level 1 0.500 -> 0.0057, level 2 0.573 -> 0.0086, level 3 0.500 -> 0.0057, g1310's
+level 2 0.412 -> 0.0037, mux8's 0.132 -> 0.0020, slowlatch's level 3 0.598 -> 0.0058, todd3's 0.209 -> 0.0017; nand's
+level 2 at 25 / 50 mV 0.204 / 0.113 -> 0.016, a slope (8x smaller on a 10x finer grid; the old steps did not shrink).
+(b) Old against new on a coarse grid (vgs -1..3 V, 10 vds, 2 vbs): from 25 mV of |vds| 4e-16..3e-14 relative (levels 1
+and 3, and level 2 above 25 mV of drive); every differing point within 50 mV of a threshold, including the exact-tie
+points where the old charge counted both `qtr` and the inversion (a level-3 drain at threshold exactly: Cgd 46.0 ->
+23.0 fF, its neighbours'). (c) The least drain/source self-capacitance -1.8e-2 of the device's largest (slowlatch) ->
+none below 0.  (d) g1310's Cgg at a drive of exactly 0: -5.6157e-12 -> +1.5177e-13 F, its neighbours'.  (e) The 27 gold
+decks x {deck default, Radau} x reltol / {1, 10}: no run fails (none did); 21 decks move, 6 byte-identical; against
+ad79e850 at the deck reltol, with its own reltol x {0.99, 1.01} as the control, no gold column changes pass/fail; of the
+138 passing columns 43 better, 47 worse, 48 the same, the largest worsening +0.013 (g1310 default v(5): 0.756 ->
+0.769, its control's move 0.018), their summed move -0.057 against the control's summed 0.147; of the 60 already
+failing, the ring's improve (48.65 -> 47.98), rich3 Radau's v(30) 16.91 -> 17.22 and v(40) 4.74 -> 5.00 worsen.  (f)
+L64's seam sweep on ad79e850's boxes, findings within 25 mV of the trajectories: level-3 C jumps inside 25 mV of |vds|
+2 479 -> 0, level-2 2 123 -> 43 (largest 0.15) and from 25 mV 57 -> 8 (0.07), every one at zero body bias -- level 2's
+threshold carries `vt xn` with nfs > 0, and `xn`'s `dsrgdb` meets its two body-bias forms at 0 with different slopes
+(ngspice's mos2 form; 32 of them at the same points before); no hole, no negative self-capacitance; the current's G
+jumps 1 035, unchanged.  (g) The ring's PSS period 10.8770 -> 10.8699 ns (ngspice 10.68: +1.84 -> +1.78 %).  (h) Time against ad79e850,
+interleaved on a quiet box (B Q Q B per deck and method, two rounds, pinned to cores 0-15): all 54 deck runs summed
+40.49 -> 39.90 s (0.985; deck default 0.995, Radau 0.981); per accepted step 0.98-1.02 on the level-2 and -3 decks.
+
+**Tests.**  test_mos_gate_charge: through threshold at 11 vds on five cards (levels 1-3, nand's level 2, slowlatch's
+level 3) no capacitance step survives a 50x refinement and the gate's own capacitance is never negative (replacing the
+0.4 Cox floor test, kept inside it for level 1); e1480's level 2 from its deck the same on the gate row, through both
+thresholds; slowlatch's internal drain and source keep a non-negative capacitance; at a drive of exactly 0 (g1310's
+level 2; a level-3 drain at threshold) the capacitances are their limits; the voter25 pair's charge is its
+capacitance's to first order; the sliver bound 1.61 -> 1.51.  Bitten on ad79e850: 10 of 10 fail there, each for its
+own reason (steps of 0.23-0.56 that stay at a 50x finer grid, e1480's 0.39, -1.5e-15 F, the two ties, 1.608 > 1.51).
