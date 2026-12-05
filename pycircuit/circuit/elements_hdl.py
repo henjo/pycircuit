@@ -2972,6 +2972,28 @@ def _mos_gate_charge(us, ud, phi, coxt, qpart, tag='', mdep=None, sat=None):
     (2026-10-08); rounded it runs.  Meyer spreads that capacitance over
     the same 25 mV (his ``MAGIC_VDS``), so this sits inside deviation (2).
 
+    THE INVERSION STARTS WHERE ``qtr`` ENDS (2026-12-05; Andreas: "Do
+    arom", doc/hdl_roadmap_260824.md, 381).  A rounding of a max that is
+    monotone and ``C1`` lies above it -- this one by up to 6.25 mV, at
+    ``vds = 0`` -- so ``qtr`` ended (``m = 0``) up to 6.25 mV of drive
+    before the inversion began (``max(us, ud) = 0``), and between them the
+    gate had NO capacitance to its channel below 25 mV of ``|vds|``.
+    arom (CircuitSim90), a 672 um MOS capacitor behind ``rsh``, stopped at
+    the time-step floor inside that hole at reltol / 10 (rich3 at reltol /
+    30); the sampled tests stepped over it.  The inversion's drives are
+    now ``us + s`` and ``ud + s``: ``s`` is the rounding's excess at ``vds
+    = 0`` (6.25 mV) on a bump in ``vds`` that is 0, with zero slope, from
+    25 mV -- at least the excess below it -- faded out over 25 mV of
+    ``m``.  So the onset meets ``qtr``'s end at ``vds = 0``, overlaps it by
+    at most 2.2 mV below 25 mV, and from 25 mV of ``|vds|`` or of drive the
+    charge is what it was.  Not by moving ``qtr``'s end instead: that
+    overlapped the inversion at every ``vds``, and the capacitance, which
+    is continuous at threshold from 25 mV (``qtr``'s end slope 2/3 coxt,
+    the inversion's onset slope the same), jumped by 2/3 coxt there; with
+    the onset hard, no shift of ``qtr``'s argument alone is monotone,
+    ``C1`` and exact from 25 mV.  The window returns the charge the earlier
+    onset adds (coxt x 6.25 mV), deviation (7).
+
     THE DEPLETION AND ACCUMULATION CHARGE IS BULK-REFERRED (``mdep``,
     2026-10-10; Andreas: "fix it"): below threshold there is no channel, so
     the gate's charge is the bulk's and follows ``vgb`` alone --
@@ -3006,7 +3028,11 @@ def _mos_gate_charge(us, ud, phi, coxt, qpart, tag='', mdep=None, sat=None):
     threshold, and is the chosen split from a drive of 25 mV
     (``a^2 + b^2``) on -- where Meyer gives the whole transition
     capacitance to the side that inverts first, and taken at once the
-    drain's capacitance jumped by ``coxt/3`` at that threshold.
+    drain's capacitance jumped by ``coxt/3`` at that threshold; (7) inside
+    Meyer's sliver (``vds`` and drive both below 25 mV) the window that
+    returns the earlier onset's charge lowers the gate's capacitance --
+    to 0.625 coxt at ``vds = 0`` where Meyer's is coxt -- so there his total
+    is at most 1.61x this one (1.5x before, his ``MAGIC_VDS`` alone).
 
     CHAINED: polynomial arms (finite everywhere, no `select` clamp
     needed) and the two removable ``0/0`` at ``a = b = 0`` through
@@ -3020,8 +3046,16 @@ def _mos_gate_charge(us, ud, phi, coxt, qpart, tag='', mdep=None, sat=None):
     habs = v(sympy.Piecewise((hx * hx / 0.025 + 0.00625, hx * hx < 0.0125 ** 2),
                              (_maxc(hx, -hx), True)), 'qgabs')
     m = v((us + ud) / 2.0 + habs, 'qgm')
-    a = v(_maxc(us, 0.0), 'qga')
-    b = v(_maxc(ud, 0.0), 'qgb')
+    ## (THE INVERSION STARTS WHERE `qtr` ENDS, 2026-12-05: its drives moved
+    ## by the rounding's excess at vds = 0 on a bump in vds, 0 with zero
+    ## slope from 25 mV, faded out over 25 mV of m -- the docstring)
+    tt = v(hx * hx / 0.0125 ** 2, 'qgtt')
+    bump = v(sympy.Piecewise((0.00625 * (1.0 - tt) * (1.0 - tt), tt < 1.0), (0.0, True)), 'qgbump')
+    tw = v(_minc(_maxc(m / 0.025, 0.0), 1.0), 'qgtw')
+    win = v(1.0 - tw * tw * (3.0 - 2.0 * tw), 'qgwin')
+    shift = v(bump * win, 'qgshift')
+    a = v(_maxc(us + shift, 0.0), 'qga')
+    b = v(_maxc(ud + shift, 0.0), 'qgb')
     if sat is not None:
         ## SATURATION AT THE MODEL'S OWN vdsat (2026-10-10; Andreas: "1
         ## first").  The square-law charge saturates where the drain-side

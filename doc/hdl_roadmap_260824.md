@@ -19132,3 +19132,50 @@ and 44 solves).  The run's peak 3t +91 / +95 MB (+1.0 %), 6t +140 / +139 MB (+1.
 (line 3 %).  Against L62's forced prototype the build's V times are the same (there 3t 146.5 / 147.2, 6t 168.2 /
 172.5 s, the same skips and z solves); the saving reads less than its 27.6 / 22.0 s because this session's B ran
 faster (3t 171 s against 173-176 s).
+
+## 2026-12-05 — 381. AR: the MOS gate charge's hole at threshold -- below 25 mV of vds a band of up to 6.25 mV of drive had no gate capacitance; the inversion now starts where the transition charge ends
+
+**Why.**  L61's side finding: arom (CircuitSim90, MOS level 3) at reltol / 10 (1e-5) stopped with `TransientStepError`
+at 11.7 ns, the deck default and Radau alike.  Andreas: "Do arom".  Plan 261 L63 (tc/plan_l63_ar.md) traced it (the
+Python loop stops at the same t to the bit): from ~11.68 ns every step converges only smaller than the last, and at
+t* Newton fails at every h down to 1e-18 s, worst at `mn13.di`.  mn13 is a 672 um MOS capacitor (drain, source and
+bulk at ground behind `rsh` 40.8 ohm); at t* its gate is falling through threshold and its internal drain and source
+sit at -26 mV.  Swept there, the device's charges are EXACTLY FLAT over 3.4 mV of the internal nodes (slope ~1 pF/V
+either side): `_mos_gate_charge`'s `qtr` ends at m = 0 with m the C1-rounded max(us, ud) -- and a monotone C1 rounding
+of a max lies above it, here by up to 6.25 mV at vds = 0 -- while the inversion starts at the HARD max(us, 0), max(ud,
+0).  Below 25 mV of |vds|, between the two, the gate had no capacitance to its channel (levels 1 with TOX, 2 and 3).
+test_mos_gate_charge's 25 mV grids step over the band.  rich3 fails the same way at reltol / 30.  (ngspice, Meyer's,
+also fails arom at 1e-5; Xyce crawls on it at its defaults -- why arom has no gold.)
+
+**What.**  `_mos_gate_charge`: the inversion's drives are `us + s`, `ud + s`, s = 6.25 mV (1 - (hx / 12.5 mV)^2)^2 x
+(1 - smoothstep(m / 25 mV)) -- the rounding's excess at vds = 0 on a bump in vds that is 0 with zero slope from 25 mV
+(at least the excess below it), faded out over 25 mV of m.  The onset meets `qtr`'s end at vds = 0, overlaps it by at
+most 2.2 mV below 25 mV, and from 25 mV of |vds| or of drive the charge is what it was.  The window returns the charge
+the earlier onset adds (Cox x 6.25 mV), so inside Meyer's 25 mV sliver the gate's capacitance dips to 0.625 Cox at vds
+= 0 (Meyer's Cox): a named deviation (7), his total there at most 1.61x this one (1.5x before).  REJECTED, measured:
+moving `qtr`'s end instead (6.25 mV later) closed the hole but overlapped the inversion at every vds, so the
+capacitance -- continuous at threshold from 25 mV by construction (gm17 stalled on a Cox / 3 jump once) -- jumped by
+2/3 Cox there, and it moved 19 decks with more steps; with the onset hard, no shift of `qtr`'s argument alone is
+monotone, C1 and exact from 25 mV (argued in the plan).
+
+**Tests.**  test_mos_gate_charge (+3): through threshold on a 0.1 mV grid, levels 1-3, the gate's capacitance above
+0.4 Cox below 25 mV of vds (0.49 at the least; before: 0) and continuous at 25 and 50 mV; the Meyer sliver's bound
+1.5 -> 1.61.  test_spice_gold (+1): arom at reltol / 10 runs to its end.  Bitten, each alone: 5 of 5 caught (the old
+onset -- the floor test and arom; no window -- Meyer's exact total outside the sliver, levels 1 and 3; the bump twice
+as wide -- the continuity at 25 mV; half the shift -- the floor; a 50 mV window -- Meyer's exactness at 25 mV of
+drive).  The suite 7 215 passed, 10 skipped, 3 xfailed (BD's 7 211 and the 4 new).
+
+**Measured** (plan L63, 2026-12-05; p261/l63; B = c235e209, U = the prototype; the build reproduces U on every gold
+deck and method: digests, steps, rejections).
+
+The 27 gold decks x {the deck default, Radau} x reltol / {1, 3, 10, 30}: B fails 5 (arom / 10 and / 30 both methods,
+rich3 / 30 the deck default), the build none.  At the deck reltol 16 decks byte-identical, 11 moved (toronto,
+voter25, mux8, nand, gm2 default, gm3, rich3, todd3, arom, gm19, jge), each by no more than the control (B at reltol
+x 0.99 and x 1.01) moves B; every error against the run's own reltol / 30 within the control's spread of B's or
+better; no gold column B passes fails.  The worst gold metric outside the two-sample control's span on 4
+deck/methods by 0.01-0.09 % (toronto Radau 0.3551 -> 0.3559, nand default 1.3787 -> 1.3799, gm3 default 1.4886 ->
+1.4908, todd3 Radau 3.2079 -> 3.2089), better than B on 5 -- the letter of the plan's accuracy line missed, Andreas:
+"Yes".  Steps flat or fewer (gm3 648 -> 627, Radau 562 -> 505).  Time (a warm round and three interleaved, quiet-
+gated): summed U / B the deck default 1.0127, Radau 1.0096 (line 1.03); the 33 unmoved deck/methods 0.97-1.03; rich3
+default +16 % (0.73 -> 0.85 s) on +0.5 % steps -- the branch screen's cheap proxy fires twice and the C loop hands back
+(`loop_c:bail:screen`; no warning).  arom at reltol / 10: 12 321 steps (the deck default), 7 895 (Radau).

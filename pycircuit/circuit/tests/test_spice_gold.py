@@ -271,3 +271,23 @@ def test_gm3_s_supply_current_by_the_charge_it_moves_forces_no_step(radau):
         got[mode] = (tr.statistics.accepted_steps, tr.statistics.force_accepts)
     assert got['judge'][1] > 0 and got['charge'][0] < got['judge'][0], got
     assert got['charge'][1] == 0, got
+
+
+def test_arom_s_mos_capacitor_crosses_its_threshold_at_a_tenth_of_its_reltol():
+    """arom (CircuitSim90, MOS level 3) at reltol / 10 (1e-5): its 672 um
+    MOS capacitor mn13 (drain, source and bulk at ground, behind `rsh`)
+    crosses threshold at 11.7 ns with its drain and source 26 mV off
+    ground, where the gate charge had a band with no capacitance; the run
+    stopped there at the time-step floor, every step smaller than the last
+    (2026-12-05; `elements_hdl._mos_gate_charge`, THE INVERSION STARTS WHERE
+    `qtr` ENDS).  It runs to the end now."""
+    deck, = _data('Netlists/CircuitSim90/MOS3/arom.cir')
+    circuit.default_toolkit = circuit.numeric
+    imp = spice_import.import_netlist(deck)
+    tr, kw = imp.transient()
+    tr.par.reltol = tr.par.reltol / 10
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore')
+        res = tr.solve(**kw)
+    t = np.asarray(res.v('57').x[0], dtype=float)
+    assert t[-1] == pytest.approx(5.3e-7, rel=1e-9), t[-1]

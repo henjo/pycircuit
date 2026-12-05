@@ -77,7 +77,9 @@ def test_level1_gate_capacitances_are_meyers_where_claimed():
     inversion; source/drain/bulk split exactly in inversion; below
     threshold the charge follows `vgs`, so Meyer's gate-bulk capacitance
     reads against the source (the total and `Cgd` unchanged); and in
-    Meyer's 25 mV sliver his total is at most 1.5x this one."""
+    Meyer's 25 mV sliver his total is at most 1.61x this one -- 1.5x, his
+    `MAGIC_VDS`, until the inversion's onset moved to `qtr`'s end there
+    (2026-12-05, deviation (7): the window returning its charge)."""
     e = _device(eh.MosLevel1GateChargeHdl)
     worst_ratio, n_sliver, n_exact = 1.0, 0, 0
     for vgs in np.linspace(-1.5, 3.0, 181):
@@ -99,7 +101,7 @@ def test_level1_gate_capacitances_are_meyers_where_claimed():
                 assert cgd == pytest.approx(mgd, rel=0, abs=1e-12 * COX)
                 assert cgs + cgb == pytest.approx(mgs + mgb, rel=0, abs=1e-12 * COX)
     assert n_sliver > 20 and n_exact > 900
-    assert worst_ratio <= 1.5 + 1e-9, worst_ratio
+    assert worst_ratio <= 1.61, worst_ratio
     print(f'Meyer sliver: {n_sliver} points, his total at most {worst_ratio:.3f}x')
 
 
@@ -330,6 +332,28 @@ def test_the_capacitances_are_continuous_where_one_side_crosses_threshold(cls, q
     far_hi = _C(e, 0.1, VTO + 0.01, 0.0, 0.0)
     assert abs(far_hi[G, S] - far_lo[G, S]) > 1e-3 * COX
 
+
+
+@pytest.mark.parametrize('cls', [eh.MosLevel1GateChargeHdl, eh.MosLevel2GateChargeHdl,
+                                 eh.MosLevel3GateChargeHdl])
+def test_the_gate_has_capacitance_through_threshold_below_25_mv_of_vds(cls):
+    """Below 25 mV of `vds` the rounded `max(us, ud)` lies above the max
+    (6.25 mV at `vds = 0`), so `qtr` ended before the inversion began and
+    between them the gate had NO capacitance -- a band the 25 mV grids
+    above step over; arom's MOS capacitor stopped its run at the time-step
+    floor in it (2026-12-05).  The inversion now starts where `qtr` ends:
+    on a 0.1 mV grid through threshold the gate's capacitance stays above
+    0.4 Cox there (0.49 at the least), and from 25 mV, where the model is
+    unchanged, it stays continuous through threshold (the earlier onset's
+    bump is 0 there)."""
+    e = _device(cls)
+    vgs = np.arange(VTO - 0.04, VTO + 0.04, 1e-4)
+    for vds in (0.0, 0.005, -0.005, 0.0125, 0.02, 0.025, 0.05):
+        cgg = np.array([_C(e, vds, vg, 0.0, 0.0)[G, G] for vg in vgs]) / COX
+        if abs(vds) < 0.025:
+            assert cgg.min() > 0.4, (vds, cgg.min(), vgs[cgg.argmin()] - VTO)
+        else:
+            assert np.max(np.abs(np.diff(cgg))) < 0.01, (vds, np.max(np.abs(np.diff(cgg))))
 
 def test_level2_s_saturation_floor_is_meyer_s_not_a_microvolt():
     """Level 2's gate charge divides its drives by the model's vdsat
