@@ -394,6 +394,30 @@ def _plan_nonzeros(cir, C):
     return rows, cols, vals
 
 
+def _quiet_by_blocks(A, tol, r0):
+    """THE QUIET BY BLOCKS (`_BranchCheck._branch_svd`): True where the dense
+    reduced `A` has `r0` or more singular values above `tol`, decided by its
+    blocks (`_rank_by_blocks`, singular values alone) -- only where none of
+    theirs lies within the band ``8 n eps ||A||_F`` of `tol`, the full-rank
+    proof's rounding convention: the dense SVD's values are each within
+    their rounding of the same exact ones, so its count is then the blocks'
+    and its verdict the same.  False where it does not decide (a value in
+    the band, the count short of r0, an entry not finite, a block's SVD not
+    converging): the dense SVD decides, as before.  Its full-rank proofs are
+    not counted, and its arithmetic warns of nothing (an entry near overflow
+    overflows the band to infinity: undecided, the dense SVD's as before)."""
+    a = A.ravel()
+    with np.errstate(all='ignore'):
+        w = 8.0 * A.shape[0] * _EPS * math.sqrt(float(np.dot(a, a)))
+        if not math.isfinite(w):
+            return False
+        try:
+            r = _rank_by_blocks(A, tol, band=(tol - w, tol + w), count=[0])
+        except np.linalg.LinAlgError:
+            return False
+    return r is not None and r >= r0
+
+
 def _no_dense_svd(C):
     """`C` a `_packed.PatternMatrix` of `_packed.DENSE_MAX` unknowns or more:
     no dense copy of it is made (`to_dense` refuses), so no dense SVD."""
@@ -839,8 +863,10 @@ class _BranchCheck:
         """The screen's verdict where its cheap level fired: the rank of C
         without the reference node (`_reduced_count`'s) by the SVD against
         the running maximum `ref` -- fired with the null direction (0 at the
-        reference) where it fell below `r0`: on THE PACKED LAYOUT a small
-        circuit's dense copy (`branch.screen:dense`); past
+        reference) where it fell below `r0`: QUIET where its blocks decide it
+        (`_quiet_by_blocks`, `branch.screen:quiet_blocks`), else the dense SVD
+        -- on THE PACKED LAYOUT a small circuit's dense copy
+        (`branch.screen:dense`); past
         `_packed.DENSE_MAX`, where none is made, by the components of C's
         nonzeros, `_svd_by_blocks` (`branch.screen:blocks`: a component of
         `SCREEN_BLOCK_MAX` or more raises, the check off as the caller
@@ -857,7 +883,16 @@ class _BranchCheck:
         else:
             Cd = C.to_dense() if type(C) is _packed.PatternMatrix else np.asarray(C)
             keep = np.r_[0:g, g + 1:n] if g >= 0 else np.arange(n)
-            U, sv, _Vt = np.linalg.svd(Cd[np.ix_(keep, keep)])
+            A = Cd[np.ix_(keep, keep)]
+            ## (THE QUIET BY BLOCKS: the verdict the dense SVD gives, made by
+            ## C's blocks where they decide it -- MEASURED (L68): every screen
+            ## of e1480's, g1310's and slowlatch's Meyer runs, 2 799, quiet by
+            ## a wide margin, the dense SVD 14 ms of e1480's step, its blocks
+            ## 1.4 ms)
+            if _quiet_by_blocks(A, tol, r0):
+                _paths.COUNTS['branch.screen:quiet_blocks'] += 1
+                return (False, None)
+            U, sv, _Vt = np.linalg.svd(A)
             _paths.COUNTS['branch.screen:dense'] += 1
             r = int((sv > tol).sum())
             u = np.zeros(n)

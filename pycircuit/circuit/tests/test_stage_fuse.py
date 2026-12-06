@@ -170,11 +170,12 @@ def _old_proxy(self, C):
 
 
 def _new_screen(tr, C, monkeypatch):
-    """`_branch_screen` on a planted `C`, stopped where the SVD would run."""
+    """`_branch_screen` on a planted `C`, stopped where its SVD level would
+    run (`_branch_svd`: THE QUIET BY BLOCKS, then the dense SVD)."""
     with monkeypatch.context() as mp:
         mp.setattr(tr, '_C_at_state', lambda x: C)
         mp.setattr(tr, '_branch_structural_rank', lambda: (len(C), 1.0))
-        mp.setattr(np.linalg, 'svd', lambda *a, **k: (_ for _ in ()).throw(_SVD()))
+        mp.setattr(tr, '_branch_svd', lambda *a, **k: (_ for _ in ()).throw(_SVD()))
         try:
             return tr._branch_screen(np.zeros(len(C)))
         except _SVD:

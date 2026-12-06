@@ -892,13 +892,15 @@ def test_the_screens_svd_by_blocks_is_the_dense_svds():
 
 
 @pytest.mark.parametrize('dense_max, tol, counter', [(1, 0.5, 'branch.screen:blocks'),
-                                                     (1 << 14, 0.9, 'branch.screen:dense')],
+                                                     (1 << 14, 0.9, 'branch.screen:quiet_blocks')],
                          ids=['past-dense-max', 'below-dense-max'])
 def test_the_branch_screen_of_c_without_the_reference(dense_max, tol, counter, monkeypatch):
     """With the certificate off (as past `BRANCH_CERT_MAX_N`), the screen's
     SVD where its cheap level fires reads C without the reference node's
     row and column (`_reduced_count`) -- past `_packed.DENSE_MAX` (here from
-    any size) by blocks (`_svd_by_blocks`), below it densely: the run, its
+    any size) by blocks (`_svd_by_blocks`), below it its blocks deciding it
+    quiet (THE QUIET BY BLOCKS, `_quiet_by_blocks`) where the dense SVD
+    would be its fallback: the run, its
     `branch_screens` and its confirmations those of numpy's dense SVD of the
     same reduced C, and the check never switched off.  (At 0.9 the full
     matrix's count parts from the reduced one's.)"""
@@ -979,7 +981,8 @@ def test_the_check_reads_c_without_the_reference(layout, n, small, fires, monkey
     (3e-16 F dense): under 1e-6 of the reference's diagonal, not of any
     other entry -- quiet at the cheap level on every step, no SVD, the
     running scale 1 pF.  1e-19 F: under the cheap level's threshold either
-    way -- its SVD of the reduced C runs and finds the rank r0.  The check
+    way -- its SVD of the reduced C runs and finds the rank r0 (dense: its
+    blocks decide it, THE QUIET BY BLOCKS).  The check
     on in each: with the reference in, the cheap level fired on all four --
     packed, the SVD by blocks of the full C met one component through the
     reference (past SCREEN_BLOCK_MAX) and switched the check off; dense,
@@ -1006,7 +1009,7 @@ def test_the_check_reads_c_without_the_reference(layout, n, small, fires, monkey
     assert tr.irefnode != 0
     ## (the SVD's runs counted by `branch.screen:blocks` / `:dense`: a
     ## wrapped `_branch_svd` would keep the C loop out)
-    svd = counts.get('branch.screen:blocks' if packed else 'branch.screen:dense', 0)
+    svd = counts.get('branch.screen:blocks' if packed else 'branch.screen:quiet_blocks', 0)
     got = (off, getattr(tr, '_branch_error', None), svd > 0,
            tr._branch_cmax, getattr(tr.statistics, 'branch_screens', 0), tr._branch_rank0[0])
     assert got == ([], None, fires, 1e-12, 0, n + 1), repr(got)

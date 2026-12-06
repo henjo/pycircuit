@@ -19518,3 +19518,50 @@ force-accepted in C (no hand-back), and with the switch off handed back (the sta
 seven ways: six caught (the force not counted, the multistep order drop lost, either family's step after it, the
 rejections not noted, the forced not written back); the stage family's order drop lost survives as EQUIVALENT -- no
 stage computation reads it (only the multistep companion's `check_order_drop`), and the next accept clears it.
+
+## 2026-12-06 — 390. QB: THE QUIET BY BLOCKS -- the screen's SVD level decides QUIET from C's blocks where they clear the tolerance by the SVD's rounding, the dense SVD the fallback; every benchmark answer the same, e1480's Meyer runs 4.6-5.0x faster
+
+**Why.**  Plan 261 L68 HB, lever C ("the branch screen's SVD in C": e1480, g1310 and slowlatch's Meyer runs never
+stay in the C loop -- the screen hands back for its SVD).  MEASURED first (p261/l68 svd_probe.py, blk_probe.py): on
+those runs the SVD itself is the cost, not the hand-back -- every step's cheap level fires (Meyer's cutoff
+capacitances: a positive diagonal entry under 1e-6 of the running maximum), the certificate fails (its r0 x r0 block,
+chosen once at generic states, goes singular where those capacitances vanish), and `_branch_svd`'s dense SVD with U
+and V decides: 2 799 calls, QUIET on every one, 2.52 of e1480's 2.81 s Meyer multistep run and 5.10 of its 5.84 s
+Radau run (g1310 0.71 / 1.49 s, slowlatch 0.61 / 1.81 s).  Moving that SVD into C keeps its cost.  The reduced C by
+the connected components of its nonzeros (e1480: 181 blocks, the largest 100): the blocks' count is the dense count
+on all 2 799, and sigma_r0 clears the tolerance by >= 2.2e5 units of n eps max|C|; per call 14 ms dense against 1.4 ms
+by blocks on e1480.
+
+**What.**  `_tran_branch._quiet_by_blocks`: the reduced C's singular values block by block (`_rank_by_blocks`,
+values alone, its full-rank proof for blocks of PROOF_MIN or more, uncounted) decide QUIET where none lies within
+the band ``8 n eps ||C||_F`` of the tolerance -- the full-rank proof's rounding convention -- and they count r0 or
+more: the dense SVD's values each lie within their rounding of the same exact ones, so its count is then the same.
+Anything else -- a value in the band, a count short of r0 (the fired verdict needs U), an entry not finite, a block's
+SVD not converging -- the dense SVD as before; its arithmetic under `errstate(all='ignore')` (the suite's drawn
+screens caught `np.dot`'s overflow warning on a 1e300 entry, where the screen warned nothing: an overflowed band is
+undecided, the dense SVD's).  `_branch_svd` counts `branch.screen:quiet_blocks` for the verdicts the
+blocks make, `branch.screen:dense` for the others.  Past `_packed.DENSE_MAX` (`_svd_by_blocks`) unchanged.
+
+**Measured.**  The build against HEAD + 388 + 389 (worktree wt_b2), all 116 cases one pair, the three decks' Meyer
+runs three (CPU 8, instructions, load <= 1.43, no suspend; p261/l68 hb3.jsonl, hb3_r.jsonl): every answer the same
+bytes.  e1480 Meyer multistep 2.80 -> 0.56 s (0.200x, instructions 0.185x), Radau 5.82 -> 1.26 s (0.217x); g1310
+0.96 -> 0.51 s, 1.98 -> 1.02 s; slowlatch 1.03 -> 0.72 s, 3.29 -> 2.31 s; the Meyer sums 37.1 -> 34.1 s (multistep)
+and 87.9 -> 81.4 s (Radau); nothing else moved.  THE LINE (before building): e1480 Meyer Radau >= 2.5x, multistep
+>= 2x -- met.
+
+**Refused, with its number: the same decision in C (C2).**  With QB the six runs keep 6.4 s; the screens by blocks
+are ~0.58 s of e1480's 1.26 s Radau run, its Python stepping the rest (the C loop still hands each first screen back).
+A C twin (components and numpy's dgesdd in branch.c, deciding outside twice the band) would leave ~0.5 s there:
+~2.5 s over the 116 cases (~0.5 %), ~2x on six small runs, for a block decomposition in C mirrored in Python and the
+three loops' counters.  Reopens on a circuit whose screens fire on a large C every step, or if the runs should stay in
+the C loop for their own sake.
+
+**Tests.**  test_branch_quiet_blocks (new): on 400 drawn block matrices with the tolerance drawn among and a hair
+beside their singular values, the blocks decide quiet only where the dense SVD counts r0 and no dense value lies in
+the band (decided and declined both reached); a value in the band, a short count, a NaN or an infinity declines, entries
+near overflow decline warning nothing; the
+screen's SVD level on an RC ladder quiet by blocks (counted, no dense SVD), and with r0 above its rank the dense SVD's
+fired verdict and null direction.  test_packed: the dense screens below DENSE_MAX now quiet by blocks (their counter).
+test_stage_fuse: the proxy's oracle stops where the SVD level begins (`_branch_svd`), not at `np.linalg.svd`, which
+the blocks call too.  Bitten six ways (no band, one short of r0, never decided, decided but counted dense, a band hit
+taken as decided, the norm's warning): each caught.
