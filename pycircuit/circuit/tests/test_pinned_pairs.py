@@ -611,9 +611,24 @@ PAIRS = {
                'exactly the lines `_render_c` prints and '
                'refuses any other; each pass\'s `CKernel` asks it for that pass alone, '
                'the core once a call for every pass it wants and scatters from its '
-               'staging in the passes\' order',
-        'reference': ['pycircuit.circuit.hdl:_render_c'],
+               'staging in the passes\' order; a statement whose whole text is a '
+               'select -- a derivative through selects on one condition list printed '
+               'as one of arm sums (`_ChainPrinter.doprint`) -- reads only the arm it '
+               'takes, and a statement read by one arm alone is made under its '
+               'condition (`_arm_guards`)',
+        'reference': ['pycircuit.circuit.hdl:_render_c',
+                      'pycircuit.circuit.hdl:_ChainPrinter.doprint',
+                      'pycircuit.circuit.hdl:_ChainPrinter._aligned',
+                      'pycircuit.circuit.hdl:_ChainPrinter._arm_zero',
+                      'pycircuit.circuit.hdl:_ChainPrinter._arm_print',
+                      'pycircuit.circuit.hdl:_CChainPrinter._select_text'],
         'twin': ['pycircuit.circuit._hdl_cbackend:fuse_csrc',
+                 'pycircuit.circuit._hdl_cbackend:_arm_guards',
+                 'pycircuit.circuit._hdl_cbackend:_sel_split',
+                 'pycircuit.circuit._hdl_cbackend:_sel_reads',
+                 'pycircuit.circuit._hdl_cbackend:_sel_lazy',
+                 'pycircuit.circuit._hdl_cbackend:_common_prefix',
+                 'pycircuit.circuit._hdl_cbackend:_guard_text',
                  'pycircuit.circuit._hdl_cbackend:_calls_once',
                  'pycircuit.circuit._hdl_cbackend:_call_starts',
                  'pycircuit.circuit._hdl_cbackend:_call_spans',
@@ -1297,7 +1312,7 @@ RECORD = {
     'the PCNR DC solve and its C': ('aad6a35fe27c', 'e33d0998d86d'),
     'the stage predictor and its multistep fast path': ('c010f907bf3e', '2820336205dd'),
     'the stepping loop and its unread Jacobian': ('a3f5170d1259', 'b36c7fbfc6e8'),
-    "the printed passes and the class's kernel": ('e61140203114', '3372d6f113e4'),
+    "the printed passes and the class's kernel": ('06bad8ed1dc2', '9adee0d8f3e1'),
     "the stage paths' passes and the core's": ('34c9498716cd', 'fe90c9860822'),
     'the coupled stage Newton and its C': ('516563e96a5c', '9366d9d19865'),
     "the walk's stage block and the C stage Newton's last assembly": ('7210b37a2ef6', 'a14a1a484071'),

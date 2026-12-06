@@ -19392,3 +19392,58 @@ reverted, the between-block test skipped, the block transposed, the loop's place
 packed record's count dropped, `takes` always true, the DC's and the transient's `takes` dropped): each caught.
 Six pinned pairs re-recorded after their twins' tests (the branch screen; the stepping, stage and transform loops and
 the two walks, whose loop.h carries branch.h).
+
+## 2026-12-06 — 387. AS: THE ARM SUMS AND THE ARM GUARDS -- a derivative through selects on one condition list printed as a select of per-arm sums, and the fused C kernel making only the arm it takes; every benchmark answer the same
+
+**Why.**  Plan 261 L67 RP (tc/plan_l67_rp.md; Andreas: "Go", then lever "A: device evaluation", then "Build, every
+select").  Radau, the default method, profiled by phase: on the default device model it runs in the C transform loop
+almost throughout (<= 0.3 s outside it a run), and inside the loop the device evaluation is ~73 % (jge: the level-3
+MOS kernels 57 %, the `pow`/`exp` they call 16 %; KLU 5 %).  The kernel by source line (perf, through a `-g` build of
+the identical source): ~half its samples are the drain current's two orientations, of which `ids = _sel(vds >= 0,
+cdrainf, -cdrainr)` keeps one.  Two reasons both were made: the C printer's `_sel` is a call (both arms evaluated, as
+`numpy.where`), and the chain rule prints the derivative of a select through its partials --
+`dr * _sel(c, 0, -1) + df * _sel(c, 1, 0)` -- reading every arm's derivative, the untaken ones times zero (so a NaN or
+an infinity there is the Jacobian's NaN: `test_hdl_cbackend`'s `_OverflowArms` pinned it).  Refuted on the way:
+`-fno-math-errno` (the kernels compile to the identical code), cheaper `pow` forms (the numpy reference computes
+glibc's `pow`, `_cbuild.CFLAGS`).  A prototype on the fused kernel's text (vds selects alone): no answer moved on 116
+runs, the level-3 decks 10-22 % faster.  A first build differentiating a select arm by arm in sympy moved 102 of the 116
+answers at the rounding level (each arm's sum re-ordered and re-associated by sympy) -- withdrawn for the printers.
+
+**What.**  (1) `hdl._ChainPrinter.doprint`: an expression whose terms' selects (terms, or factors of them) all choose on
+one condition list (`_aligned`, ending in `True`) prints as a select of ARM SUMS -- `sel(c, S_1, ..., S_n)`, `S_k` the
+same expression printed with every select on that list as its arm `k`, parenthesised (`_arm_print`), and each term
+with such a select whose arm `k` is zero left out (`_arm_zero`, through `_as_ordered_terms`): the printer's own term
+order, each product's factors and grouping, so the taken arm's value is the product form's but where a term left out
+is not finite or the sum is a zero (its sign).  The numpy reference and the C print it alike (`numpy.where`,
+`_sel`, `_select_text`).  (2) `_hdl_cbackend.fuse_csrc`'s ARM GUARDS: a statement whose whole text is a select
+(nested in an arm too) printed `((c) != 0.0 ? (a) : (b))` (`_sel_split`, `_sel_lazy`); each statement guarded by the
+longest common prefix of its reads' guards -- a read in a lazy arm under its statement's guard and the arm's
+condition, any other read (an output, a held statement, a condition, a select inside an expression) under its
+statement's alone -- cut at the first condition reading a name made later or outside the statement's passes
+(`_arm_guards`, `_guard_text`); `stats['lazy']`, `stats['guarded']` (a level-3 kernel: 91 selects, 360 of its 669
+statements).  The fidelity notes name the third exception: a flag raised only in an arm not taken is raised on the
+numpy path and not in C.
+
+**Measured.**  The build against HEAD (a worktree; each run's imported tree checked), the 107 deck runs (the 27 decks
+under both charge models, their own method and Radau; voter25's Meyer Radau, failing either way, left out), three
+interleaved pairs pinned to a P-core, instructions read on every run (the load at most 1.46, no suspend): every answer
+the same bytes.  The default model: multistep 22.5 -> 18.0 s (0.80x; jge 7.26 -> 5.26 s, 0.73x, instructions 0.78x;
+rich3, arom, gm19 0.81-0.82; mux8 0.82, ring 0.83, voter25 0.84), Radau 47.8 -> 41.2 s (0.86x; jge 16.28 -> 13.03 s).
+The Meyer mode: multistep 42.5 -> 37.0 s (0.87x; ring, voter25, mux8 0.77), Radau 109.8 -> 102.6 s (0.93x); e1480's
+and g1310's Meyer runs unmoved (their time is outside the devices: L67 RP's hand-backs).  All 107: 222.6 -> 198.8 s
+(0.89x); the tiny decks (< 0.1 s) within noise.  The size set (no HDL device) unmoved in one run each (1.00x,
+instructions 1.00x); all 116 runs' answers the same (one run each).
+
+**Tests.**  test_hdl_arm_sums: the guard rule (one arm; nested arms outer first; a name read by both arms, an
+output, a select inside a product made wherever read; the cut, a condition made later or in fewer passes); the arm
+sums against the product form's print evaluated on 4 001 draws -- the same bytes, and finite where an untaken arm's
+derivative is NaN (the product form NaN there); a select on lets whose untaken arm `sqrt(-u)` has a NaN derivative:
+its Jacobian finite, the C kernel guarding statements, C and numpy the same bytes on both arms.  test_hdl_cbackend:
+`_OverflowArms`'s Jacobian finite on both backends, the same bytes (was: NaN for NaN).  test_hdl_select: the two
+Gummel-Poon -off records re-recorded, every entry differing a zero of the other sign (12 and 23, measured against the
+product form's print); the docstrings' "0 * nan" scoped to a select inside a product.  test_hdl_params: five
+`explain` digests re-recorded (Gummel-Poon Npn/Pnp/NpnThermal, DiodeSpice/Thermal: the chain source shows the arm
+sums; their point digests unmoved).  test_core_fused: the stats carry `guarded` and `lazy`.  The pinned pair "the printed
+passes and the class's kernel" takes the arm sums and the guards, re-recorded after `test_hdl_cbackend`'s bitwise
+classes and the census.  Bitten five ways (the guards off, the arm sums off, the zero terms kept, the first guard for
+the common prefix, no cut): each caught.

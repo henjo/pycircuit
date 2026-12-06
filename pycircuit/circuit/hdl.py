@@ -4266,8 +4266,20 @@ class _ChainPrinter(object):
         outer = cls
 
         class _P(NumPyPrinter):
+            ## (the arm sums, `_ChainPrinter.doprint`: `_arm` the arm being
+            ## printed, `_arm_top` the statement's own expression)
+            _arm = None
+            _arm_top = None
+
             def _print_Piecewise(self, expr):
-                return outer._piecewise(self, expr)
+                got = outer._arm_print(self, expr, self.doprint)
+                return got if got is not None else outer._piecewise(self, expr)
+
+            def _as_ordered_terms(self, expr, order=None):
+                terms = super()._as_ordered_terms(expr, order=order)
+                if self._arm is not None and expr is self._arm_top:
+                    terms = [t for t in terms if not outer._arm_zero(t, *self._arm)]
+                return terms
 
             ## A SQUARE is `_sq(base)`: `x * x`, correctly rounded, in this
             ## numpy path and in the C printer below alike (`_sq_numpy`,
@@ -4363,7 +4375,87 @@ class _ChainPrinter(object):
         return out
 
     def doprint(self, expr):
-        return self._p.doprint(expr)
+        """`expr` printed: as the printer prints it, or -- where its terms'
+        selects all choose on one condition list (`_aligned`) -- as a
+        select of ARM SUMS, which reads the arms not taken nowhere.
+
+        THE ARM SUMS.  A derivative through a select is printed by the
+        chain rule as a sum of products, each with a select of the arms'
+        partials as a factor (`dr * sel(c, 0, -1) + df * sel(c, 1, 0)`):
+        every arm's derivative read, the untaken ones times zero.  Printed
+        instead as `sel(c, S_1, ..., S_n)`, `S_k` the SAME expression
+        printed with every select on that condition list as its arm `k`,
+        parenthesised -- the value it selects there -- and each term with
+        such a select whose arm `k` is zero left out.  The terms in the
+        order the printer prints them, each product's factors and grouping
+        as printed: the taken arm's value is the sum's, the same operations
+        on the same values, but where a term left out is not finite (its
+        product NaN) or where the sum is a zero (its sign).  The numpy
+        reference and the C kernel print it alike (`numpy.where`, `_sel`);
+        the fused C kernel reads only the arm it takes
+        (`_hdl_cbackend.fuse_csrc`'s arm guards)."""
+        conds = self._aligned(expr)
+        if conds is None:
+            return self._p.doprint(expr)
+        import sympy as _s
+        p, terms, arms = self._p, (expr.args if expr.is_Add else (expr,)), []
+        try:
+            p._arm_top = expr
+            for k in range(len(conds)):
+                p._arm = (conds, k)
+                zero = all(self._arm_zero(t, conds, k) for t in terms)
+                arms.append(p.doprint(_s.S.Zero if zero else expr))
+        finally:
+            p._arm = p._arm_top = None
+        out = arms[-1]
+        for c, a in zip(reversed(conds[:-1]), reversed(arms[:-1])):
+            out = self._select_text(c, a, out)
+        return out
+
+    def _select_text(self, c, a, b):
+        """A select printed: `numpy.where`, the condition as `_piecewise`
+        prints it."""
+        return f'numpy.where({self._p.doprint(c)}, {a}, {b})'
+
+    @staticmethod
+    def _aligned(expr):
+        """The condition list every select that is a term of `expr`, or a
+        factor of one, chooses on -- ending in the fall-through `True`,
+        two arms or more -- or None: no such select, two lists, or `expr`
+        a select itself (printed as one)."""
+        import sympy as _s
+        if isinstance(expr, _s.Piecewise):
+            return None
+        conds = None
+        for t in (expr.args if expr.is_Add else (expr,)):
+            for f in (t.args if t.is_Mul else (t,)):
+                if isinstance(f, _s.Piecewise):
+                    got = tuple(c for _, c in f.args)
+                    if conds is None:
+                        conds = got
+                    elif got != conds:
+                        return None
+        if conds is None or len(conds) < 2 or conds[-1] != _s.true:
+            return None
+        return conds
+
+    @staticmethod
+    def _arm_zero(t, conds, k):
+        """Whether the term `t` has a select on `conds` among its factors
+        (or is one) whose arm `k` is zero."""
+        import sympy as _s
+        return any(isinstance(f, _s.Piecewise) and tuple(c for _, c in f.args) == conds
+                   and f.args[k].expr == 0 for f in (t.args if t.is_Mul else (t,)))
+
+    @staticmethod
+    def _arm_print(printer, expr, inner):
+        """While an arm sum prints (`printer._arm`, `(conds, k)`): a select
+        on exactly `conds` as its arm `k`, parenthesised (`inner`, the
+        printer's own way to print an arm); else None."""
+        arm = printer._arm
+        if arm is None or tuple(c for _, c in expr.args) != arm[0]:
+            return None
+        return f'({inner(expr.args[arm[1]].expr)})'
 
 
 class CUnsupported(Exception):
@@ -4414,8 +4506,10 @@ class _CChainPrinter(_ChainPrinter):
     `L_<name>`), comparisons and the Boolean connectives become the
     prelude's `_land`/`_lor`, `Piecewise` becomes `_sel(c, a, b)` --
     a CALL, so both arms are evaluated before the selection exactly as
-    `numpy.where(c, a, b)` evaluates them -- and every `numpy.<f>` is
-    mapped through `_C_NAMES`.
+    `numpy.where(c, a, b)` evaluates them, inside an expression; a
+    statement whose whole text is one the fused kernel prints `?:`,
+    reading the arm it takes (`_hdl_cbackend.fuse_csrc`'s arm guards) --
+    and every `numpy.<f>` is mapped through `_C_NAMES`.
 
     `Pow` is where fidelity is decided.  numpy's scalar `x ** n` is libm
     `pow(x, n)` for every `n` (`benchmarks/backend_spike.py` measured
@@ -4542,6 +4636,9 @@ class _CChainPrinter(_ChainPrinter):
                 return self._nest('_npmax', expr.args)
 
             def _print_Piecewise(self, expr):
+                got = _ChainPrinter._arm_print(self, expr, self._print)
+                if got is not None:
+                    return got
                 args = list(expr.args)
                 if args and args[-1].cond == _s.true:
                     out = self._print(args[-1].expr)
@@ -4564,6 +4661,11 @@ class _CChainPrinter(_ChainPrinter):
 
         self._p = _CP()
 
+    def _select_text(self, c, a, b):
+        """A select printed: `_sel`, the condition as `_print_Piecewise`
+        prints it."""
+        return f'_sel({self._p._print(c)}, {a}, {b})'
+
 
 ## The kernel's runtime contract in C, one definition per primitive,
 ## kept beside `_KERNEL_NUMPY` for the same reason the numpy forms are
@@ -4572,7 +4674,10 @@ class _CChainPrinter(_ChainPrinter):
 ## call, so `_sel(c, a, b)` computes both arms exactly as Python does for
 ## `numpy.where(c, a, b)`, and only then picks; a `?:` with the arms
 ## inline would skip one, and `a*c + b*(1-c)` would turn a losing
-## infinite arm into NaN (`_maxc_numpy` records why that matters).
+## infinite arm into NaN (`_maxc_numpy` records why that matters).  The
+## fused kernel skips one on purpose where a statement's whole text is a
+## select (`_hdl_cbackend.fuse_csrc`'s arm guards): the taken arm's value,
+## an untaken arm's flags not raised.
 ## `_npmax`/`_npmin` are numpy's `maximum`/`minimum`: NaN in either
 ## argument wins (the first's when both are), and on a TIE of signed zeros
 ## the operand numpy returns -- which follows its hardware instruction, so

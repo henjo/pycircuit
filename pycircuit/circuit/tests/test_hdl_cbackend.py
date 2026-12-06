@@ -593,13 +593,13 @@ class TestBothArmsPreserved(object):
         with numpy_backend(_OverflowArms), np.errstate(all='ignore'):
             ref_i = e.i(x).copy()
             ref_G = e.G(x).copy()
-        ## The VALUE survives the overflowing dead arm; the Jacobian at
-        ## this bias is NaN on the numpy path (the dead arm's derivative
-        ## poisons it -- exactly the `differentiable-numerics` case of
-        ## an unclamped arm input), and the backend must NOT "fix" that:
-        ## same bytes, NaN for NaN.
+        ## The VALUE survives the overflowing dead arm, and so does the
+        ## Jacobian: the select's derivative is printed as a select of its
+        ## arms' sums (`hdl._ChainPrinter.doprint`), so the dead arm's
+        ## infinite derivative is no term of the taken one (the chain
+        ## rule's `inf * 0` was NaN there).  Same bytes on both backends.
         assert np.isfinite(ref_i).all()
-        assert not np.isfinite(ref_G).all()
+        assert np.isfinite(ref_G).all()
         with c_backend(_OverflowArms):
             assert _OverflowArms._hdl_backend_status == 'c'
             with np.errstate(all='ignore'):

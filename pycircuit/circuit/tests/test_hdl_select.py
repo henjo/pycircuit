@@ -5,7 +5,11 @@ Both arms of a compiled conditional are evaluated: `Piecewise` becomes
 bias still runs, still raises floating-point flags, and still has its
 derivative taken -- and the derivative is the half that matters, because
 the chain rule multiplies a zero partial by that arm's derivative and
-``0 * nan`` is ``nan``.  The model obeys that today by hand, with a
+``0 * nan`` is ``nan`` (where a derivative's selects choose on one
+condition list it is printed as a select of the arms' sums instead,
+`hdl._ChainPrinter.doprint`, and the dead arm's derivative is no term of
+the taken one -- `test_hdl_arm_sums`; a select inside a product still
+reads both).  The model obeys that today by hand, with a
 clamped copy of the input fed to the arm that does not want it.
 
 `select` derives the clamp from the condition instead.  The claims under
@@ -612,7 +616,9 @@ def test_the_c_backend_does_not_honour_errstate():
     path returns `inf` from the discarded arm in C, silently, and the
     `where` then throws it away.  So on the C backend the overflow of a
     discarded arm is invisible -- what remains dangerous is the same
-    arm's DERIVATIVE, which is `nan` on both paths.
+    arm's DERIVATIVE where the chain rule multiplies it by a zero partial
+    (a select inside a product; a derivative whose selects choose on one
+    condition list is a select of arm sums, `test_hdl_arm_sums`).
 
     The consequence for this file: every test that asserts something
     RAISES goes through `_numpy_i`, not through `el.i`."""
@@ -740,14 +746,20 @@ _RECORDED = {
     ## last-bit reassociation only (worst 3.3e-15), measured; old 32a36b705d59fb35,
     ## 50ae7556271a167a, 557038e128529bb0; the -off digests did not move
     'GummelPoonNpnHdl': 'b3c5f3b48e9ad70e',
-    'GummelPoonNpnHdl-off': '53a8b396c0e3adf0',
+    ## 2026-12-05 (AS, the arm sums -- `hdl._ChainPrinter.doprint`): both -off
+    ## digests re-recorded, old 53a8b396c0e3adf0 and c6bf61325ef51211; every
+    ## entry differing a ZERO of the other sign -- 12 and 23 of the 39 points'
+    ## i/G/q/C entries, G and C, +0.0 <-> -0.0: the terms a zero arm makes
+    ## zero no longer summed in (`dr * 0.0 + df` was the zero's sign) --
+    ## measured against the product form's print, nothing else moved
+    'GummelPoonNpnHdl-off': '238565e9d563c2a2',
     'GummelPoonPnpHdl': '03b3771e0dc7891b',
     'GummelPoonNpnThermalHdl': 'f2c6067653acd3c7',
     ## 2026-10-08 (later): -off re-recorded for `irb` (old b210391d0a543937):
     ## every value equal (`irb = 0` keeps the qb law); 9 of the 39 points
     ## carry one Jacobian ZERO of the other sign (G[12], +0.0 <-> -0.0),
     ## from the new resistance choice's derivative -- measured, nothing else
-    'GummelPoonNpnThermalHdl-off': 'c6bf61325ef51211',
+    'GummelPoonNpnThermalHdl-off': 'dc0bc4edab9fd472',
     ## ⚠ RE-RECORDED 2026-08-27 for the three MOS level 3 rows, and only
     ## those.  `_autohold` (roadmap sec. 36) makes the regularisers hold
     ## their own arguments, which stops sympy flattening across the

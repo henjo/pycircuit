@@ -74,8 +74,8 @@ Fidelity
     bit-identity with the numpy path.  The kernel prelude declares
     those functions `__attribute__((const))` (`hdl._KERNEL_C`), so gcc
     calls an identical one once instead of at every repeat -- still
-    glibc's call, still its value.  Two named exceptions
-    (`test_hdl_cbackend.py` pins both):
+    glibc's call, still its value.  Three named exceptions
+    (`test_hdl_cbackend.py` and `test_hdl_arm_sums.py` pin them):
 
     * `tanh`: numpy ships its own vectorised tanh, which differs from
       libm's by an ulp on some arguments.  A chain that uses `tanh`
@@ -86,6 +86,12 @@ Fidelity
       subchains (`where(c, 1, 0)` is int64, and integer zeros carry no
       sign) where C is all doubles.  Values compare equal; bytes can
       differ on zero entries.
+    * the arms not taken: the fused kernel reads only the arm a
+      whole-statement select takes and makes a statement read by one arm
+      alone only under its condition (`fuse_csrc`'s arm guards), where
+      the numpy path's `where` makes every arm.  The values are the taken
+      arms', the same bytes; a floating-point flag raised only in an arm
+      not taken is raised on the numpy path and not in C.
 
     And one that depends on the CPU: numpy picks its loops by the CPU it
     runs on, and where it brings its own float64 `exp`, `log`, ...
@@ -398,13 +404,13 @@ def _calls_once(order, text, bits, outs):
     once -- one function on one argument text: SSA names, so one value --
     made ONCE, a statement of its own (`L__m<k> = <call>`) before its first
     reader, under the bits of every pass that reads it: it runs where one of
-    its readers runs, and only there (no kernel statement is lazy: `_sel`
-    is a function, both its arms made, and the printer makes no `?:`, `&&`
-    or `||`).  Calls inside calls too, innermost first, so equal texts at
-    every depth share one name; a call made once anyway stays in its
-    statement.  The same operations on the same values: the same bits and
-    the same flags.  Changes `order`, `text`, `bits` and `outs` in place;
-    returns how many statements it made."""
+    its readers' passes runs (and, the arm guards `fuse_csrc` makes after
+    it, under the guard its reads share: wherever a read of it runs).
+    Calls inside calls too, innermost first, so equal texts at every depth
+    share one name; a call made once anyway stays in its statement.  The
+    same operations on the same values: the same bits and the same flags.
+    Changes `order`, `text`, `bits` and `outs` in place; returns how many
+    statements it made."""
     pre = '_m'
     while any(n.startswith(pre) and n[len(pre):].isdigit() for n in order):
         pre += 'm'
@@ -592,6 +598,122 @@ def _held_lines(order, text, bits, slot, n_p, ti):
     return out, S
 
 
+## THE ARM GUARDS (`fuse_csrc`).  A statement whose whole text is a select,
+## `_sel(c, a, b)` as the printer makes it -- the arms of one nested in an
+## arm too -- is printed `((c) != 0.0 ? (a) : (b))`: C reads the arm it
+## takes and no other (`_sel`'s own test, `c != 0.0`; a select inside any
+## other expression stays the `_sel` call, both arms made).  A statement is
+## GUARDED by what every read of it shares: the longest common prefix of its
+## reads' guards, a read in a lazy arm under its statement's guard and that
+## arm's condition (`(c, True)` or `(c, False)`, outer first), any other read
+## -- an output's, a held statement's, a condition's -- under its
+## statement's guard alone.  A guard is cut at its first condition that
+## reads a name not yet made where the statement stands or outside the
+## statement's passes.  So a guarded statement is made wherever a read of it
+## runs: its guard's conditions in order (`&&`), each read only where the
+## ones before it hold -- where the statement its condition came from runs,
+## which reads it -- and the arms not taken are not made.  The values are
+## the taken arms', the same operations on the same values; a flag raised
+## only in an arm not taken is not raised.
+
+def _sel_split(e):
+    """`(c, a, b)` where the whole of `e` is one select `_sel(c, a, b)`,
+    split at the commas outside every bracket; else None."""
+    if not (e.startswith('_sel(') and e.endswith(')')):
+        return None
+    depth, cuts = 0, []
+    for k in range(5, len(e) - 1):
+        ch = e[k]
+        if ch in '([':
+            depth += 1
+        elif ch in ')]':
+            depth -= 1
+            if depth < 0:
+                return None   # (the select closes before the text ends)
+        elif ch == ',' and depth == 0:
+            cuts.append(k)
+    if depth or len(cuts) != 2:
+        return None
+    i, j = cuts
+    return e[5:i].strip(), e[i + 1:j].strip(), e[j + 1:-1].strip()
+
+
+def _sel_reads(e, g, out):
+    """The names `e` reads, each with the guard it is read under, appended
+    to `out` as `(name, guard)`: a whole-text select's condition under `g`,
+    each arm under `g` and the arm's condition, nested selects in turn; any
+    other text's names under `g`."""
+    s = _sel_split(e)
+    if s is None:
+        out.extend((d, g) for d in _FUSE_REF.findall(e))
+        return
+    c, a, b = s
+    out.extend((d, g) for d in _FUSE_REF.findall(c))
+    _sel_reads(a, g + ((c, True),), out)
+    _sel_reads(b, g + ((c, False),), out)
+
+
+def _sel_lazy(e):
+    """`e` with the selects `_sel_reads` reads lazily -- the whole text, and
+    nested in an arm -- printed `((c) != 0.0 ? (a) : (b))`."""
+    s = _sel_split(e)
+    if s is None:
+        return e
+    c, a, b = s
+    return f'(({c}) != 0.0 ? ({_sel_lazy(a)}) : ({_sel_lazy(b)}))'
+
+
+def _common_prefix(guards):
+    """The longest prefix every guard in `guards` shares (`()`, none)."""
+    if not guards:
+        return ()
+    first, k = guards[0], len(guards[0])
+    for g in guards[1:]:
+        k = min(k, len(g))
+        for i in range(k):
+            if g[i] != first[i]:
+                k = i
+                break
+        if not k:
+            break
+    return first[:k]
+
+
+def _arm_guards(order, text, bits, outs, held):
+    """Each statement's guard (`{name: guard}`, `()` none), from the last
+    statement back to the first: what its reads share, cut where a condition
+    cannot be read (the note above `_sel_split`); a held statement none."""
+    pos = {n: k for k, n in enumerate(order)}
+    reads = {n: [] for n in order}
+    for es in outs.values():
+        for e in es:
+            for d in _FUSE_REF.findall(e):
+                reads[d].append(())
+    guard = {}
+    for n in reversed(order):
+        g = () if held.get(n) else _common_prefix(reads[n])
+        for k, (c, _taken) in enumerate(g):
+            if any(pos.get(d, len(order)) >= pos[n] or bits[n] & ~bits[d]
+                   for d in _FUSE_REF.findall(c)):
+                g = g[:k]
+                break
+        guard[n] = g
+        got = []
+        if held.get(n):
+            ## (made in `hdl_prep`, both arms of its selects)
+            got = [(d, ()) for d in _FUSE_REF.findall(text[n])]
+        else:
+            _sel_reads(text[n], g, got)
+        for d, gd in got:
+            reads[d].append(gd)
+    return guard
+
+
+def _guard_text(g):
+    """A guard's C test: its conditions in order, `&&`."""
+    return ' && '.join(f'({c}) != 0.0' if taken else f'({c}) == 0.0' for c, taken in g)
+
+
 def fuse_csrc(srcs, layout=None):
     """One masked C function from a class's printed pass kernels (`srcs`:
     a pass of `FUSE_PASSES` -> its `_csrc`): the union of their
@@ -599,10 +721,14 @@ def fuse_csrc(srcs, layout=None):
     follows what it reads), each statement carrying the bits of the passes
     that print it and run under `if (want & bits)`; each pass's outputs
     written to its own array (`oG`, `oC`, `oi`, `oq`) under its bit.  The
-    statements are the printed ones, unchanged: the same IEEE operations,
-    only grouped (a NaN's sign may differ where gcc orders a commutative
-    operation's operands otherwise -- the caveat the backend carries
-    against numpy).  `FuseRefused` for a line the printer does not make
+    statements are the printed ones, unchanged but for their selects: the
+    same IEEE operations, only grouped (a NaN's sign may differ where gcc
+    orders a commutative operation's operands otherwise -- the caveat the
+    backend carries against numpy).  A statement whose whole text is a
+    select reads only the arm it takes (`?:`), and one read by one arm
+    alone runs under that arm's condition: THE ARM GUARDS, the note above
+    `_sel_split` (`stats['lazy']` such selects, `stats['guarded']` such
+    statements).  `FuseRefused` for a line the printer does not make
     (`hdl._render_c` is the only printer), one name standing for two
     texts, or a statement or output reading a name outside its passes.
     Each kept libm call the union repeats is then made once, a statement
@@ -665,6 +791,7 @@ def fuse_csrc(srcs, layout=None):
         for n in order:
             held[n] = 'x[' not in text[n] and all(held[d] for d in _FUSE_REF.findall(text[n]))
     slot = {n: k for k, n in enumerate(n for n in order if held.get(n))}
+    guard = _arm_guards(order, text, bits, outs, held)
     lines = []
     if slot:
         prep, S = _held_lines(order, text, bits, slot, *layout)
@@ -685,8 +812,10 @@ def fuse_csrc(srcs, layout=None):
             lines.append(f'  if (want & {run}) {{')
         if n in slot:
             lines.append(f'    L_{n} = p[{layout[0] + slot[n]}];')
+        elif guard[n]:
+            lines.append(f'    if ({_guard_text(guard[n])}) L_{n} = {_sel_lazy(text[n])};')
         else:
-            lines.append(f'    L_{n} = {text[n]};')
+            lines.append(f'    L_{n} = {_sel_lazy(text[n])};')
     if run is not None:
         lines.append('  }')
     for b, m in enumerate(FUSE_PASSES):
@@ -698,7 +827,9 @@ def fuse_csrc(srcs, layout=None):
     stats = {'union': union, 'once': once, 'runs': runs,
              'printed': sum(1 for m in outs for ln in srcs[m].split('\n')
                             if _FUSE_STMT.match(ln)),
-             'held': len(slot), 'tail': len(slot) + HELD_TAIL if slot else 0}
+             'held': len(slot), 'tail': len(slot) + HELD_TAIL if slot else 0,
+             'guarded': sum(1 for n in order if guard[n] and n not in slot),
+             'lazy': sum(1 for n in order if n not in slot and _sel_split(text[n]) is not None)}
     return '\n'.join(lines) + '\n', stats
 
 
