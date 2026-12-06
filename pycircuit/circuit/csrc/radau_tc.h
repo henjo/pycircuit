@@ -78,8 +78,11 @@ typedef struct {
     double *lu_a; int64_t *lu_ipiv; int64_t lu_info;
     /* klu_fresh, in: 1 where the numeric already holds this record's
        refactor (`ComplexKLUSolver._fresh is prep`), so none is made; set 1
-       by the refactor.  refactored, out: the refactors made (0 or 1) --
-       `solve` adds them to `refactors` and sets `_fresh`, on a bail too */
+       by the refactor and by a zero pivot's fresh factor, 0 by a failed
+       residual's (THE COMPLEX FACTOR'S FRESH FACTORS, below); out as the
+       outcome leaves it.  refactored, out: the refactors made, failed ones
+       too -- a bail the numeric found's own alone (`z_ref0`) -- `solve` adds
+       them to `refactors` */
     long klu_fresh, refactored;
     /* THE REAL FACTOR ON KLU (`rk_on` 1): where `_radau_frozen` keeps no
        dense LU -- the analysis solver an AutoSolver whose choice is the
@@ -164,6 +167,30 @@ typedef struct {
     double *held_v;
     int64_t *held_st;
     long held_own;
+    /* THE COMPLEX FACTOR'S FRESH FACTORS (`ComplexKLUSolver._factor_afresh`):
+       where the record is on the structural pattern (`zstruct` 1, CTX) a
+       failed refactor is a zero pivot -- a fresh factor on the analysis held
+       (`pivot_fallbacks`), the numeric then holding the record's factor --
+       elsewhere a hand-back (the Python raises); and a residual the check
+       FAILS outside its band a fresh factor and the solve again
+       (`residual_fallbacks`), no check after.  THE NUMERIC, as pcx_klu.h's:
+       `z_num` (CALL) the numeric found, kept unfreed until the outcome;
+       `Numeric` through the call the one the solves use.  A served outcome
+       leaves the made one in `Numeric` (`z_num` freed where replaced: each
+       fresh factor frees one, `factors_freed`), a bail the one found (any
+       made freed), `refactored` and `klu_fresh` then the found one's alone:
+       the Python's loop makes the same refactors and factors again from it.
+       `z_hold` 1 (CTX, the C stepping loop's): the numeric the caller's --
+       a call neither starts it nor finishes it, the caller's attempt does.
+       `klu_zfactor`, `klu_zfree` (CTX): `klu_z_factor` (klu_factor_t) and
+       `klu_z_free_numeric` (klu_free_numeric_t).  OUT, the call's:
+       `z_factors` the fresh factors, `z_pivot` and `z_resid` their causes,
+       `z_ref0` 1 where the numeric found was refactored (it holds the
+       record's refactor) */
+    void *klu_zfactor, *klu_zfree;
+    long zstruct, z_hold;
+    void *z_num;
+    long z_factors, z_pivot, z_resid, z_ref0;
 } radau_tf_t;
 
 /* the step's two factors as a job of the pool (radau_tc.c's `tf_pair`): its
@@ -198,12 +225,15 @@ enum radau_tc_status {
     RADAU_TC_BAIL_FLAGS = 3,     /* a floating-point flag in the C's own arithmetic (TC_FLAGS) */
     RADAU_TC_BAIL_RHS = 4,       /* a real right-hand side not finite (the analysis solver's) */
     RADAU_TC_BAIL_LU = 5,        /* the real block's factorisation: singular (dgesv's info) */
-    RADAU_TC_BAIL_REFACTOR = 6,  /* KLU's refactorisation failed */
+    RADAU_TC_BAIL_REFACTOR = 6,  /* KLU's refactorisation failed off the structural pattern */
     RADAU_TC_BAIL_KLUSOLVE = 7,  /* KLU's solve failed */
-    RADAU_TC_BAIL_RESIDUAL = 8,  /* the complex block's residual check failed or not decided */
+    RADAU_TC_BAIL_RESIDUAL = 8,  /* the complex block's residual check not decided, or not
+                                    finite (a flag) */
     RADAU_TC_BAIL_STEP = 9,      /* a step not finite */
     RADAU_TC_BAIL_WALKSTOP = 10, /* a limiter declined: the walk stopped */
     RADAU_TC_MAXITER = 11,       /* no convergence in maxiter: the Python loop's False */
-    RADAU_TC_BAIL_KLUREAL = 12   /* the real factor's KLU (`rk_on`): a fresh factor singular,
+    RADAU_TC_BAIL_KLUREAL = 12,  /* the real factor's KLU (`rk_on`): a fresh factor singular,
                                     its solve failed, a flag numpy reports in its residual */
+    RADAU_TC_BAIL_ZFACTOR = 13   /* the complex factor's fresh factor singular (the Python's
+                                    LinAlgError) */
 };

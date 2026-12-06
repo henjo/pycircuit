@@ -13,7 +13,9 @@ pops it).  On a call it writes what the Python loop leaves: the step's
 source memo (`tr._u_memo`) and its count `umemo:hit`, and the frozen
 factors' state -- the kept LU's `NumpyLU._info` (or, the real factor on
 the analysis solver's StructuralKLU, its `_numeric` and counts), the
-complex solver's `ComplexKLUSolver.refactors` and `_fresh`.  The module keeps `fold`'s
+complex solver's `ComplexKLUSolver.refactors` and `_fresh` -- and where the C made fresh factors
+(radau_tc.h's THE COMPLEX FACTOR'S FRESH FACTORS) its `_numeric`, `factors`, `factors_freed`,
+`pivot_fallbacks` and `residual_fallbacks`, the record's cached handles following the numeric.  The module keeps `fold`'s
 driver, buffers and last pattern (`_FOLD`).  `_paths`: `radau_tc:` --
 `radau_tc:<why>` a decline, `radau_tc:bail:<why>` a hand-back (`BAIL`),
 `radau_tc:served` (the loop's outcome made), `radau_tc:noconv` (of them,
@@ -57,7 +59,11 @@ where served); at the step's first iteration that real solve and the
 complex factor's refactor side by side on the pool (`_tran_core.THREADS`,
 `pool_address`), their outcomes read in the one-after-the-other order, a
 refactor made beside a bail not counted; the complex factor's KLU on the solver's own handles (the refactor
-`solve_prepared` would make, at most once a record, then `klu_z_solve`);
+`solve_prepared` would make, at most once a record, then `klu_z_solve`; on
+the structural record a refactor's zero pivot a fresh factor, and a residual
+failing outside its band a fresh factor and the solve again, as
+`solve_prepared` makes them -- radau_tc.h's THE COMPLEX FACTOR'S FRESH
+FACTORS);
 ``dY_i = V_i0 w0 + 2 Re(V_i1 w1)``; per stage ``Y_prev + insert(dY_i,
 iref, 0.0)``, the limiter walk's own driver and the limited step's largest
 reduced entry; the convergence test after the update, as the Python tests.
@@ -83,8 +89,9 @@ tolerance (1e-8), read with numpy's complex `abs` (its own algorithm, not
 `hypot`) of SciPy's product.  The C computes the same quantities in its own
 rounding and decides only outside the band their difference can reach
 (``32 (m + 4) eps`` of ``max_k sum_j |A_kj| |x_j|`` over ``max|b|``, plus
-``16 eps`` of the residual): a residual nearer the tolerance than that, or
-past it, hands the iteration back and the Python decides, as it does.
+``16 eps`` of the residual): a residual nearer the tolerance than that
+hands the iteration back and the Python decides, as it does; one past it by
+more than the band is the fallback's, made in C.
 SCIPY'S PRODUCT IS READ, NOT ASSUMED: where the record's product is SciPy's
 `csc_matvec` and `product_exact` found it to make the C's own -- a zero
 vector, column by column, two products and their difference or sum, each
@@ -99,16 +106,19 @@ kept LU after its first `dgesv` (`NumpyLU._info`) -- or the real factor's
 StructuralKLU, its sequence's numeric and counts where the outcome is
 served, the one it found where handed back (any other freed:
 `pcx_klu_finish`) -- and the KLU numeric holding a refactor of the step's
-record (`ComplexKLUSolver._fresh`, `refactors`).  A refactor of the same values with the same pivots repeats
+record (`ComplexKLUSolver._fresh`, `refactors`) -- or the fresh factors it made, the numeric it found freed
+where one replaced it; a hand-back leaves the numeric it found (any it made freed) and that one's own
+refactor alone.  A refactor of the same values with the same pivots repeats
 its bits and `dgetrs` on `dgesv`'s factors is `dgesv`'s solve, so a Python
 loop run after a hand-back makes the C's iterates again.  The step's
 source memo holds the three stage times (their calls made here, before
 the C) and its hit count for every later iteration's.  Anything unusual --
 a non-finite value, a floating-point exception in its own arithmetic
 (numpy would warn), a non-finite real right-hand side (the analysis
-solver's), a singular real factor (numpy's error), the KLU refactor or
-solve failing, the residual check not decided or failing (the fallback's
-fresh factor), the walk stopping -- hands the loop back: the source memo's
+solver's), a singular real factor (numpy's error), the KLU refactor
+failing off the structural record (the Python raises), the solve failing, a
+fresh factor singular, the residual check not decided or not finite, the
+walk stopping -- hands the loop back: the source memo's
 entries and counts rolled back, and the Python loop runs from the same
 seed (the same answer, exception, warning).
 
@@ -773,7 +783,9 @@ def solve(tr, ctx, fz, seed, src, provided_function, lims, nobypass, reltol, abs
     zk = _MOD.get('klu')
     if zk is None or zk[0] is not zs._lib:
         zk = _MOD['klu'] = (zs._lib, _cbuild.address(zs._lib.klu_z_refactor),
-                            _cbuild.address(zs._lib.klu_z_solve))
+                            _cbuild.address(zs._lib.klu_z_solve),
+                            _cbuild.address(zs._lib.klu_z_factor),
+                            _cbuild.address(zs._lib.klu_z_free_numeric))
     ## ---- from here the attempt leaves one trace: the step's source memo ----
     analysis = tr.par.analysis
     keys = [(tt, analysis) for tt in ctx.tstage]
@@ -838,16 +850,22 @@ def solve(tr, ctx, fz, seed, src, provided_function, lims, nobypass, reltol, abs
         rec.Ap_obj = Ap
     ax = ffi.from_buffer('double *', prep[4])
     s.Ax = ax
-    kk = (zk[1], zk[2], zs._symbolic, zs._numeric, ctypes.addressof(zs._common))
+    kk = (zk[1], zk[2], zs._symbolic, zs._numeric, ctypes.addressof(zs._common), zk[3], zk[4])
     if kk != rec.klu_kk:
         s.klu_refactor = ffi.cast('void *', kk[0])
         s.klu_solve = ffi.cast('void *', kk[1])
         s.Symbolic = ffi.cast('void *', kk[2])
         s.Numeric = ffi.cast('void *', kk[3])
         s.Common = ffi.cast('void *', kk[4])
+        s.klu_zfactor = ffi.cast('void *', kk[5])
+        s.klu_zfree = ffi.cast('void *', kk[6])
         rec.klu_kk = kk
     fresh = zs._fresh is prep
     s.klu_fresh = 1 if fresh else 0
+    ## (a failed refactor's fresh factor on the structural record alone: off
+    ## it `solve_prepared` raises -- radau_tc.h's THE COMPLEX FACTOR'S FRESH
+    ## FACTORS)
+    s.zstruct = 1 if prep[5][0] == zs.STRUCTURAL else 0
     s.T = Tc
     s.h, s.reltol, s.abstol = float(h), float(reltol), float(abstol)
     s.rtol, s.maxiter = float(zs.REFACTOR_RESIDUAL_TOL), int(maxit)
@@ -984,9 +1002,25 @@ def _outcome(tr, rec, fz, status, probe, first, undo):
             fz.kept = bool(s.rk_held)
     elif s.lu_info >= 0:
         lu._info = int(s.lu_info)
+    ## (the complex factor as its solves leave it -- radau_tc.h's THE COMPLEX
+    ## FACTOR'S FRESH FACTORS: served, the fresh factors made, each freeing
+    ## the one before; a bail, the numeric found and its own refactor alone)
     if s.refactored:
         zs.refactors += int(s.refactored)
+    zf = int(s.z_factors)
+    if zf:
+        ## (the handles the record's struct holds: kept in step with what it
+        ## set, so a later numeric at the replaced one's address is set again)
+        zs._numeric = int(rec.ffi.cast('uintptr_t', s.Numeric))
+        rec.klu_kk = rec.klu_kk[:3] + (zs._numeric,) + rec.klu_kk[4:]
+        zs.factors += zf
+        zs.factors_freed += zf
+        zs.pivot_fallbacks += int(s.z_pivot)
+        zs.residual_fallbacks += int(s.z_resid)
+    if s.klu_fresh:
         zs._fresh = prep
+    elif s.z_resid:
+        zs._fresh = None
     if status == _CODES['RADAU_TC_MAXITER']:
         ## (the Python loop's False: its iterations made, the source calls
         ## after the first its memo's hits)

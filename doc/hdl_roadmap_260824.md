@@ -19447,3 +19447,74 @@ sums; their point digests unmoved).  test_core_fused: the stats carry `guarded` 
 passes and the class's kernel" takes the arm sums and the guards, re-recorded after `test_hdl_cbackend`'s bitwise
 classes and the census.  Bitten five ways (the guards off, the arm sums off, the zero terms kept, the first guard for
 the common prefix, no cut): each caught.
+
+## 2026-12-06 — 388. ZF: THE COMPLEX FACTOR'S FRESH FACTORS IN C -- a zero pivot's and a failed residual's fresh factor served by the transform Newton and the transform loop, not handed back; every benchmark answer the same
+
+**Why.**  Plan 261 L68 HB (tc/plan_l68_hb.md; Andreas: "Do b and c then a" -- lever B of L67 RP, the Meyer mode's
+Radau hand-backs).  The Python time between the C transform loop's entries, by the hand-back that ended each call
+(p261/l68 hb_cost.py): arom's Meyer Radau run 7.6 s of 22.1 s on the complex factor's fresh factors (94 refactors
+failing on a zero pivot, 15 residuals failing), rich3 4.9 s of 19.5 s -- each such call handed back, the step made
+again by the Python's dense stage step (68-84 ms at n ~ 950).  `ComplexKLUSolver.solve_prepared` makes the fresh
+factor itself (`_factor_afresh`); the real factor's KLU sequence (pcx_kluseq.h) already makes it in C.
+
+**What.**  radau_tc.c (radau_tc.h's THE COMPLEX FACTOR'S FRESH FACTORS, struct fields at the END): on the structural
+record (`zstruct`) a failed `klu_z_refactor` is counted and a fresh `klu_z_factor` made on the analysis held
+(`tz_fresh`), `klu_fresh` 1; off it a hand-back as before (the Python raises).  The residual check, which decided a
+pass outside its band, now decides a failure outside it too -- finite, no flag, far from overflow -- and makes the
+fallback's fresh factor and second solve (`tz_resid`, `klu_fresh` 0); inside the band a hand-back as before.  THE
+NUMERIC as pcx_klu.h's: the numeric found (`z_num`) kept until the outcome; served, the made one (each fresh factor
+freeing the one before: `factors_freed`); a hand-back, the one found and its own refactor alone, so the Python's
+repeat makes the same refactors and factors again.  The transform loop (`z_hold`): the numeric found per attempt,
+`tc_kept` freeing it where replaced, `tc_undo` freeing the made one; `_tran_tcloop_c._settle` writes the numeric
+back and the bound run's key follows it (no rebind).  `_tran_radau_tc._outcome` writes the numeric and counts back,
+the record's cached handles following the numeric -- without that a later numeric at the replaced one's address
+skipped the re-set and the C refactored a freed numeric (a segfault, caught by the stop test before the census).
+
+**Measured.**  The build against HEAD (worktree wt_base, roots checked), all 116 cases one pair, the Radau decks
+three (CPU 8, instructions, load <= 1.42, no suspend; p261/l68 hb.jsonl, hb_r.jsonl): every answer the same bytes --
+digest, time grid, steps, forces, the complex solver's analyses, factors, frees, refactors and fallbacks.  arom Meyer
+Radau 17.28 -> 12.81 s (0.741x, instructions 0.832x), rich3 15.28 -> 12.17 s (0.796x, 0.853x); every other case
+unmoved (the Meyer Radau sum 102.9 -> 95.2 s).  THE LINE (set before the census) was ">= 25 % on arom and rich3":
+arom met it (25.9 %), rich3 (20.4 %) did not -- by the plan's rule refused; Andreas kept it ("Commit all, push";
+the line was sized from hb_cost.py, run without the census's environment).
+
+**Tests.**  test_radau_tc: the complex fresh factors served on the KLU chain with a `_ZKLULib` (zero pivots on a
+third or a fifth of the records, the residual failing everywhere or somewhere): C on = C off, no hand-back for them,
+one numeric live and the solver's; a residual failing outside the band served; one inside it the Python's; a
+hand-back after a fresh factor (the step's C real solves planted failing, a fixed grid so a call's zero pivot and a
+later failure meet -- its reach counted) leaving the numeric found.  test_tcloop_c: the same in the loop (zero pivots,
+residual every/some, both; armed and fixed), a stop after a fresh factor taking it back.  Bitten nine ways (a bail
+reporting every refactor, an intermediate factor not freed, a bail keeping the made numeric, a failing residual
+decided inside the band, the pivot fallback off the structural record, `_fresh` kept after the residual fallback, a
+made attempt keeping the found numeric, a stopped attempt keeping its fresh factor, the record's handles stale):
+each caught -- three only after the band test and the hand-back test were added (the first tests reached none of
+their cases).
+
+## 2026-12-06 — 389. FA: THE FORCE-ACCEPT IN C -- the budget spent, every family's C loop takes the step as `_SteppingLoop.judge` does instead of handing the attempt back; every benchmark answer the same
+
+**Why.**  L68's hand-back census: after 388 the force-accept is the C transform loop's largest hand-back left (279
+over the 116 cases: mux8 118, arom 59, rich3 54, gm1 15), each repeated whole by the Python (arom ~58 ms, mux8 ~19
+ms); the multistep loop and the stage loop hand theirs back too (18, 16).
+
+**What.**  loop.c's two judges (THE FORCE-ACCEPT, loop.h's END fields `force_c`, `nforced`, `forced`): where the
+point's budget is spent, a shrink is force-accepted -- counted, noted (t, h, the point's rejections) for the run's
+one warning (`force_note`), its order drop kept past the accept that clears it, the step after it the family's
+`h_after_force` (the multistep clamp min(max_step, 2 h), the stage family's the judge's own) -- and a growth past the
+retries taken as the law proposed, the retry record as the law left it.  The glue: `_tran_loop_c.forcing` (the
+switch `FORCE`, env `PYCIRCUIT_LOOP_FORCE=0`, read on every call; the clamp's ratio the controller's) and
+`forced_back` (the loop's `forced`, `force_accepts`), for all three loops.
+
+**Measured.**  The build (HEAD + 388) against HEAD + 388 (worktree wt_b1, roots checked), all 116 cases one pair,
+the deck cases three (CPU 8, instructions, load <= 1.46, no suspend; p261/l68 hb2.jsonl, hb2_r.jsonl): every answer
+the same bytes.  mux8 Meyer Radau 12.21 -> 10.45 s (0.855x, instructions 0.952x), arom 12.76 -> 10.56 s (0.828x,
+0.926x), rich3 12.16 -> 10.35 s (0.851x), gm1 0.72 -> 0.61 s, todd3 0.33 -> 0.22 s, jge 31.88 -> 30.73 s (0.964x),
+gm19 0.961x; the Meyer Radau sum 95.1 -> 87.6 s; every other group 1.00x (the multistep and stage loops' few forces
+within noise).  THE LINE (set before the census): >= 10 % on mux8 and arom -- met (14.5 %, 17.2 %).  With 388,
+against HEAD (two censuses): arom Meyer Radau 17.28 -> 10.56 s, rich3 15.28 -> 10.35 s.
+
+**Tests.**  test_loop_c: the multistep force-accept (one rejection a point, reltol 1e-6) in C and with the switch off,
+the run the Python's, the warning naming the rejections.  test_stageloop_c and test_tcloop_c: no rejection a point,
+force-accepted in C (no hand-back), and with the switch off handed back (the stage loop's Newton held).  Bitten
+seven ways: six caught (the force not counted, the multistep order drop lost, either family's step after it, the
+rejections not noted, the forced not written back); the stage family's order drop lost survives as EQUIVALENT -- no
+stage computation reads it (only the multistep companion's `check_order_drop`), and the next accept clears it.

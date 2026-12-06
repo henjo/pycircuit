@@ -484,6 +484,24 @@ typedef struct {
        on each adaptive multistep attempt; OWN, this call's: the error tests
        that skipped their solve on it */
     long lte_bound, lte_bounded;
+    /* THE COMPLEX FACTOR'S FRESH FACTORS (radau_tc.h; OUT, this call's, of
+       the made attempts): the fresh factors, zero pivots and failed
+       residuals radau_tc.c served -- the numeric each attempt found kept
+       until the attempt is made (`tc_kept` frees it where replaced) or not
+       (`tc_undo` frees the made one) */
+    long tc_zfactors, tc_zpivot, tc_zresid;
+    /* THE FORCE-ACCEPT (`_SteppingLoop.judge`'s, 4b): [run] `force_c` 1
+       where the loop makes it -- the error test still failing and the
+       point's budget spent, the converged step taken with an order drop
+       and counted, the step after it the family's `h_after_force` (the
+       multistep family's the clamp, min(max_step, h max_growth); the stage
+       family's the judge's own); a growth past the point's retries taken as
+       the law proposed it -- 0 where the attempt is handed back
+       (LOOP_BAIL_FORCE).  OUT, this call's: `nforced` the force-accepts and
+       in `forced` [run] each one's (t, h, rejections) as `forced` notes
+       it -- one an accepted step, `cap` at most */
+    long force_c, nforced;
+    double *forced;
 } loop_t;
 long pcx_loop(loop_t *s);
 
@@ -549,6 +567,11 @@ typedef struct {
     /* the stall check's (`tc_stall`): made at the iterate the Newton stopped
        at; over its threshold (the attempt abandoned as the stall's) */
     long stalled, stallab;
+    /* the complex factor's fresh factors its Newton made (radau_tc.h's
+       `z_factors`, `z_pivot`, `z_resid`) */
+    long zfac, zpiv, zres;
+    /* force-accepted (`force_note`): its order drop outlives its accept */
+    long forced;
 } loop_attempt_t;
 
 /* KLU's analysis (`klu_analyze(n, Ap, Ai, Common)`: a symbolic, NULL where
@@ -607,7 +630,8 @@ enum loop_status {
     LOOP_BAIL_SCREEN = 6,       /* the screen fired or handed back: the SVD is Python's */
     LOOP_BAIL_FORMULA = 7,      /* a companion this loop does not make */
     LOOP_BAIL_LTE = 8,          /* the error test handed back (or has no history) */
-    LOOP_BAIL_FORCE = 9,        /* the budget spent: the force-accept is the Python's */
+    LOOP_BAIL_FORCE = 9,        /* the budget spent: the force-accept is the Python's
+                                   (where the loop does not make it: `force_c`) */
     LOOP_WALK_MAP = 10,         /* the walk: the step made, its map handed back
                                    (`map_status`: singular, not finite) -- the
                                    Python's `_LiveMonodromy.step` makes it */

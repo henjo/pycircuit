@@ -92,7 +92,7 @@ static void end_G(const radau_tf_t *s, double *G, long bits)
    read, the flags cleared.  Else a bail code, also in `status`: Y partly
    updated and not read, the flags cleared.  On every return lu_a, lu_ipiv and lu_info, the KLU numeric,
    `refactored` and `klu_fresh` hold the factorisations as made so far (the
-   real factor on KLU: `pcx_radau_tc`'s rule) --
+   real factor on KLU and the complex numeric: `pcx_radau_tc`'s rule) --
    what the Python's loop would have left: a refactor of the same values
    repeats its bits and dgetrs on dgesv's factors is dgesv's solve, so the
    Python loop run after a bail makes the C's iterates again.  Outside the
@@ -147,10 +147,16 @@ static void tf_pair(const void *ctx, long lo, long hi)
     }
 }
 
+/* the residual check failed outside its band: not a hand-back -- the caller
+   makes the fallback's fresh factor and solve (`tz_resid`) after the real
+   solve, as `solve_prepared` makes it after `real_solve` */
+enum { TF_FRESH = 100 };
+
 /* the iteration's complex solve into x1 and its residual check (from r1):
-   0, or the bail it hands back (RADAU_TC_BAIL_KLUSOLVE, _RESIDUAL) -- the
-   caller bails with it; its flags cleared where it passes.  Writes x1 and
-   the check's scratch alone, so it runs beside the real solve (`tf_solves`) */
+   0, TF_FRESH (failed outside the band: the fallback's), or the bail it
+   hands back (RADAU_TC_BAIL_KLUSOLVE, _RESIDUAL) -- the caller bails with
+   it; its flags cleared where it passes or fails.  Writes x1 and the
+   check's scratch alone, so it runs beside the real solve (`tf_solves`) */
 static long tf_complex(radau_tf_t *s, long m)
 {
     long j, k;
@@ -222,9 +228,50 @@ static long tf_complex(radau_tf_t *s, long m)
         /* the band: 32 (m + 4) eps of max_k sum_j |A_kj| |x_j| over
            max|b| (zero where exact), plus 16 eps of the residual */
         band = (32.0 * (double) (m + 4)) * DBL_EPSILON * (bnd / sc) + 16.0 * DBL_EPSILON * res;
-        if (!(res + band <= s->rtol)) return RADAU_TC_BAIL_RESIDUAL;
+        if (!(res + band <= s->rtol)) {
+            /* failing by more than the band, every quantity finite and far
+               from overflow (numpy's sums of the same products cannot then
+               overflow where these did not): the fallback's, decided; else
+               the Python decides */
+            if (!(res - band > s->rtol && res * sc < 1e300 && bnd < 1e300))
+                return RADAU_TC_BAIL_RESIDUAL;
+            feclearexcept(FE_ALL_EXCEPT);
+            return TF_FRESH;
+        }
         feclearexcept(FE_ALL_EXCEPT);
     }
+    return 0;
+}
+
+/* THE COMPLEX FACTOR'S FRESH FACTORS (radau_tc.h): `_factor_afresh` -- the
+   numeric held freed (the one found kept until the outcome: THE NUMERIC),
+   `klu_z_factor` on the analysis held.  0, or RADAU_TC_BAIL_ZFACTOR (the
+   Python's LinAlgError: `Numeric` back to the one found) */
+static long tz_fresh(radau_tf_t *s)
+{
+    void *num = s->Numeric;
+    if (num != s->z_num) ((klu_free_numeric_t) s->klu_zfree)(&num, s->Common);
+    s->Numeric = s->z_num;
+    num = ((klu_factor_t) s->klu_zfactor)(s->Ap, s->Ai, s->Ax, s->Symbolic, s->Common);
+    if (!num) return RADAU_TC_BAIL_ZFACTOR;
+    s->Numeric = num;
+    s->z_factors++;
+    return 0;
+}
+
+/* `solve_prepared`'s residual fallback: `_fresh` cleared, a fresh factor and
+   the solve of r1 again into x1, no check after.  0, or the bail (the
+   factor's, RADAU_TC_BAIL_KLUSOLVE) */
+static long tz_resid(radau_tf_t *s, long m)
+{
+    long st;
+    s->z_resid++;
+    s->klu_fresh = 0;
+    if ((st = tz_fresh(s)) != 0) return st;
+    memcpy(s->x1, s->r1, (size_t) (2 * m) * sizeof(double));
+    if (!((klu_solve_t) s->klu_solve)(s->Symbolic, s->Numeric, (int) m, 1, s->x1, s->Common))
+        return RADAU_TC_BAIL_KLUSOLVE;
+    feclearexcept(FE_ALL_EXCEPT);
     return 0;
 }
 
@@ -259,6 +306,7 @@ static long tf_newton(radau_tf_t *s)
     s->iters = 0;
     s->status = RADAU_TC_RUNNING;
     s->refactored = 0;
+    s->z_factors = s->z_pivot = s->z_resid = s->z_ref0 = 0;
     /* every input finite: anything else is the Python loop's */
     if (!(isfinite(h) && isfinite(s->reltol) && isfinite(s->abstol))) return tf_bail(s, RADAU_TC_BAIL_NONFINITE);
     for (k = 0; k < 9; k++) if (!isfinite(s->A[k]) || !isfinite(s->v[k])) return tf_bail(s, RADAU_TC_BAIL_NONFINITE);
@@ -355,13 +403,22 @@ static long tf_newton(radau_tf_t *s)
             if (pj.real) return tf_bail(s, pj.real);
             for (k = 0; k < m; k++) if (!isfinite(s->x0[k])) return tf_bail(s, RADAU_TC_BAIL_STEP);
             if (both) {
-                if (!pj.complex) return tf_bail(s, RADAU_TC_BAIL_REFACTOR);
-                s->klu_fresh = 1;
+                /* (a failed refactor counted, as `refactors`; on the
+                   structural record a zero pivot: the fresh factor) */
+                if (!pj.complex && !s->zstruct) return tf_bail(s, RADAU_TC_BAIL_REFACTOR);
                 s->refactored++;
+                if (pj.complex && s->Numeric == s->z_num) s->z_ref0 = 1;
+                if (!pj.complex) {
+                    long zst;
+                    s->z_pivot++;
+                    if ((zst = tz_fresh(s)) != 0) return tf_bail(s, zst);
+                }
+                s->klu_fresh = 1;
             }
         }
         {
             long cst = cplx >= 0 ? cplx : tf_complex(s, m);
+            if (cst == TF_FRESH) cst = tz_resid(s, m);
             if (cst) return tf_bail(s, cst);
         }
         /* `_transform_back`: dY_i = V_i0 w0 + 2 Re(V_i1 w1), the complex
@@ -489,16 +546,36 @@ static long tf_newton(radau_tf_t *s)
    as `pcx_klu_finish` leaves it
    -- a bail hands the loop back, so the entry's (any other freed: the
    Python loop makes the same sequence again from it); converged or at
-   maxiter, the sequence's (the entry's freed where another replaced it) */
+   maxiter, the sequence's (the entry's freed where another replaced it).
+   The complex numeric the same (radau_tc.h's THE COMPLEX FACTOR'S FRESH
+   FACTORS), unless `z_hold`: the caller's attempt then */
 long pcx_radau_tc(radau_tf_t *s)
 {
-    long status, own = s->rk_on && !s->rk_hold;
+    long status, own = s->rk_on && !s->rk_hold, zf0 = s->klu_fresh;
     if (own) {
         s->rk.klu_out = s->rk.klu_num;
         s->rk.refactors = s->rk.factors = s->rk.pivot_fallbacks = s->rk.residual_fallbacks = 0;
     }
     s->held_own = own ? pcx_held_open(s->held_st, s->rk.klu_num) : 0;
+    if (!s->z_hold) s->z_num = s->Numeric;
     status = tf_newton(s);
+    if (!s->z_hold) {
+        /* THE COMPLEX FACTOR'S NUMERIC (radau_tc.h): served, the made one
+           (the one found freed where replaced); a bail, the one found and
+           its own refactor alone */
+        void *num = s->Numeric;
+        if (status == RADAU_TC_CONVERGED || status == RADAU_TC_MAXITER) {
+            num = s->z_num;
+            if (num != s->Numeric) ((klu_free_numeric_t) s->klu_zfree)(&num, s->Common);
+        } else {
+            if (num != s->z_num) ((klu_free_numeric_t) s->klu_zfree)(&num, s->Common);
+            s->Numeric = s->z_num;
+            s->refactored = s->z_ref0;
+            s->klu_fresh = zf0 || s->z_ref0;
+            s->z_factors = s->z_pivot = s->z_resid = 0;
+        }
+        s->z_num = s->Numeric;
+    }
     if (own) {
         const int back = status != RADAU_TC_CONVERGED && status != RADAU_TC_MAXITER;
         pcx_klu_finish(&s->rk, back);

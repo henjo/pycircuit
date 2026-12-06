@@ -218,7 +218,9 @@ def _attempt(seed, on, h=None, qn=None, Cr=None, Gr=None, maxit=None, tol=None,
                 sol = ctypes.cast(zs._lib.klu_z_solve, ctypes.c_void_p).value
                 bad = ctypes.cast(_FAIL6, ctypes.c_void_p).value
                 TC._MOD['klu'] = (zs._lib, bad if fail == 'refactor' else ref,
-                                  bad if fail == 'solve' else sol)
+                                  bad if fail == 'solve' else sol,
+                                  ctypes.cast(zs._lib.klu_z_factor, ctypes.c_void_p).value,
+                                  ctypes.cast(zs._lib.klu_z_free_numeric, ctypes.c_void_p).value)
             Y = [np.array(y, dtype=float) for y in seed]
             TC.ENABLED = on
             try:
@@ -322,15 +324,23 @@ def test_every_hand_back_answers_as_the_python():
     assert a == b and a[0] == ('LinAlgError', 'Singular matrix'), a[0]
     _bail(db, 'residual')
     ## KLU's refactor or solve failing in the C (planted in its pointers
-    ## alone): handed back with nothing left behind, the Python's answer
+    ## alone; the record not on the structural pattern, where a failed
+    ## refactor raises): handed back with nothing left behind, the Python's
+    ## answer
     for fail in ('refactor', 'solve'):
         a, b, db = _both(_seed(), fail=fail)
         assert a == b
         _bail(db, 'refactor' if fail == 'refactor' else 'klusolve')
-    ## the residual check failing: the Python's fallback factors afresh
+
+
+def test_a_residual_failing_outside_the_band_is_served_with_its_fresh_factor():
+    """The residual check failing by more than its band (every one: the
+    tolerance below zero) is the fallback's, made in C as `solve_prepared`
+    makes it -- a fresh factor and the solve again, no check, `_fresh`
+    cleared: served, the Python's stages, counts and factorisations."""
     a, b, db = _both(_seed(), tol=-1.0)
-    assert a == b and a[3][4] >= 1, a[3]
-    _bail(db, 'residual')
+    assert a == b and a[3][4] >= 1 and not a[3][-1], a[3]
+    assert _counts(db).get('radau_tc:served') == 1, db
 
 
 def test_maxiter_is_the_pythons_false_not_a_hand_back():
@@ -621,6 +631,17 @@ def test_a_residual_inside_the_products_band_is_decided_in_c(monkeypatch):
     _bail(db2, 'residual')
 
 
+def test_a_failing_residual_inside_the_band_is_the_pythons():
+    """The tolerance a few ulps under the step's largest residual: that
+    residual fails by less than the band -- not decided in C, handed back,
+    the Python's fallback; the Python's answer."""
+    _on()
+    tol = max(_residuals(_seed())) * (1.0 - 4.0 * np.finfo(float).eps)
+    a, b, db = _both(_seed(), tol=tol)
+    assert a == b
+    _bail(db, 'residual')
+
+
 def test_a_product_of_neither_form_turns_the_path_off(monkeypatch):
     _on()
     monkeypatch.setattr(TC, 'STATUS', TC.STATUS)
@@ -735,6 +756,75 @@ class _KLULib:
         return getattr(self._lib, name)
 
 
+class _ZKLULib:
+    """A ComplexKLUSolver's library as the Python and the C both call it:
+    its numerics counted -- `live`, made by klu_z_factor and not yet freed;
+    `made`, the factors made -- and its klu_z_refactor failing, as KLU reports a zero pivot, on the
+    values `fail` picks (of the structural record's `nnz` complex values:
+    a function of the values alone, so a hand-back's repeat meets the
+    same)."""
+
+    def __init__(self, zs, nnz, fail=None):
+        lib = zs._lib
+        self._lib, self.live = lib, set()
+        ip, dp = ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_double)
+        vp = ctypes.c_void_p
+
+        self.made = 0
+
+        @ctypes.CFUNCTYPE(vp, ip, ip, dp, vp, vp)
+        def factor(Ap, Ai, Ax, sym, common):
+            num = lib.klu_z_factor(Ap, Ai, Ax, sym, common)
+            self.made += 1
+            if num:
+                self.live.add(num)
+            return num
+
+        @ctypes.CFUNCTYPE(ctypes.c_int, ip, ip, dp, vp, vp, vp)
+        def refactor(Ap, Ai, Ax, sym, num, common):
+            if fail is not None and fail(np.ctypeslib.as_array(Ax, (2 * nnz,))):
+                return 0
+            return lib.klu_z_refactor(Ap, Ai, Ax, sym, num, common)
+
+        @ctypes.CFUNCTYPE(ctypes.c_int, vp, vp)
+        def free(handle, common):
+            self.live.discard(ctypes.c_void_p.from_address(handle).value)
+            return lib.klu_z_free_numeric(handle, common)
+        self.klu_z_factor, self.klu_z_refactor, self.klu_z_free_numeric = factor, refactor, free
+
+    def __getattr__(self, name):
+        return getattr(self._lib, name)
+
+
+def _zklu(fail=None, tol=None):
+    """A `_klu()` setup with the transform's complex solver made before the
+    run, its library a `_ZKLULib` (the complex record on the structural
+    pattern: a failed refactor a zero pivot, the fresh factor's); `tol` its
+    residual tolerance."""
+    real = _klu()
+
+    def setup(tr):
+        real(tr)
+        sk = tr.par.linearsolver._select(np.eye(tr.cir.n - 1))
+        zs = tr._radau_zsolver = LS.ComplexKLUSolver()
+        zs._lib = _ZKLULib(zs, sk.nnz, fail)
+        if tol is not None:
+            zs.REFACTOR_RESIDUAL_TOL = tol
+    return setup
+
+
+def _zklu_state(tr):
+    """The complex solver as the run left it -- its counts; its numerics
+    live and whether the one live is the one it holds -- or None where it
+    is not a `_zklu` one."""
+    zs = tr.__dict__.get('_radau_zsolver')
+    if zs is None or type(zs._lib) is not _ZKLULib:
+        return None
+    return ((zs.analyses, zs.factors, zs.refactors, zs.residual_fallbacks, zs.pivot_fallbacks,
+             zs.analyses_freed, zs.factors_freed),
+            (len(zs._lib.live), zs._lib.live == {zs._numeric}))
+
+
 def _klu_chain():
     """The pulsed MOSFET chain at 40 stages: 45 unknowns, sparse enough for
     the structural KLU (`_klu`)."""
@@ -817,7 +907,7 @@ def _klu_run(on, setup, **kw):
         TC.ENABLED, _tran_tcloop_c.ENABLED = old
     st_ = {k: getattr(tr.statistics, k) for k in tr.statistics.__slots__ if 'seconds' not in k}
     return (np.asarray(res.x, float).tobytes(), np.asarray(res.sweep_values, float).tobytes(),
-            st_, sorted(str(w.message) for w in W), _klu_state(tr)), d
+            st_, sorted(str(w.message) for w in W), _klu_state(tr), _zklu_state(tr)), d
 
 
 @pytest.mark.parametrize('name, setup, fixed', [
@@ -851,6 +941,99 @@ def test_the_real_factor_on_klu_is_the_same_with_the_c_off(name, setup, fixed):
         assert real[6] >= real[0] > 0 and real[3] == 0, real
     if name == 'zero-pivots':
         assert real[2] > 0, real
+
+
+@pytest.mark.parametrize('name, setup', [
+    ('zero-pivots', _zklu(fail=_crc(3))),
+    ('residual-every', _zklu(tol=-1.0)),
+    ('residual-some', _zklu(tol=3e-16)),
+    ('both', _zklu(fail=_crc(5), tol=3e-16)),
+])
+def test_the_complex_factors_fresh_factors_are_served_and_the_pythons(name, setup):
+    """The complex factor on the structural pattern, its refactors failing
+    as zero pivots on a third of the records (or a fifth), its residual
+    check failing everywhere or somewhere: each fresh factor made in C as
+    `solve_prepared` makes it -- not handed back -- the run the Python
+    loop's: bytes, statistics, warnings, both solvers' counts, one complex
+    numeric left and the solver's."""
+    _on()
+    a, da = _klu_run(True, setup, **_KLU_PULSE)
+    b, _db = _klu_run(False, setup, **_KLU_PULSE)
+    assert a == b
+    assert da.get('radau_tc:served', 0) > 10, da
+    assert not any(k in da for k in ('radau_tc:bail:refactor', 'radau_tc:bail:residual',
+                                     'radau_tc:bail:zfactor')), da
+    cz, numerics = a[5]
+    assert numerics == (1, True), numerics
+    if name in ('zero-pivots', 'both'):
+        assert cz[4] > 0, cz
+    if name == 'residual-every':
+        assert cz[3] > 0 and cz[3] == cz[2] - cz[4], cz
+    if name in ('residual-some', 'both'):
+        assert 0 < cz[3] < cz[2], cz
+    assert cz[6] == cz[1] - 1, cz
+
+
+def _rk_solve_failing(monkeypatch, every):
+    """The step's C (its record's struct) planted: its real factor's KLU
+    solves made, every `every`-th said failed -- the C hands that call back
+    (RADAU_TC_BAIL_KLUREAL); the Python's own solves untouched."""
+    bind = TC._rk_bind
+    sig = 'int(void *, void *, int, int, double *, void *)'
+    calls, done = [], {}
+
+    def planted(rec, sk, fz):
+        ok = bind(rec, sk, fz)
+        if ok and id(rec.s) not in done:
+            k = rec.s.rk
+            real = rec.ffi.cast(sig.replace('int(', 'int(*)(', 1), k.klu_solve)
+
+            def solve(sym, num, n, nrhs, B, common):
+                r = real(sym, num, n, nrhs, B, common)
+                calls.append(1)
+                return r if len(calls) % every else 0
+            cb = rec.ffi.callback(sig, solve)
+            done[id(rec.s)] = (cb, real, rec)
+            k.klu_solve = rec.ffi.cast('void *', cb)
+        return ok
+    monkeypatch.setattr(TC, '_rk_bind', planted)
+
+
+def test_a_hand_back_after_a_fresh_complex_factor_leaves_the_one_found(monkeypatch):
+    """The complex refactors failing as zero pivots on a third of the
+    records, the step's C real solves said failed at every second call, on
+    a fixed grid (no early abort: a step's first call is no one-iteration
+    probe, so a call's zero pivot and a later failed solve meet): the calls
+    handed back after a fresh factor leave the numeric they found -- freed
+    what they made, counted only its own refactor -- and the Python's repeat
+    makes the same factors again; the run the Python's, both solvers'
+    counts, one complex numeric left.  The calls that made a fresh factor
+    and handed back are counted (the reach)."""
+    _on()
+    _rk_solve_failing(monkeypatch, 2)
+    drv, libs, reach = TC.driver(), [], []
+    real_init = _ZKLULib.__init__
+
+    def init(self, *a, **k):
+        real_init(self, *a, **k)
+        libs.append(self)
+
+    def call(s):
+        made = libs[-1].made
+        st = drv[1](s)
+        if st not in (TC._CODES['RADAU_TC_CONVERGED'], TC._CODES['RADAU_TC_MAXITER']):
+            reach.append(libs[-1].made != made)
+        return st
+    monkeypatch.setattr(_ZKLULib, '__init__', init)
+    monkeypatch.setattr(TC, '_driver', (drv[0], call) + tuple(drv[2:]))
+    kw = dict(_KLU_PULSE, fixed_timestep=True)
+    a, da = _klu_run(True, _zklu(fail=_crc(3)), **kw)
+    monkeypatch.undo()
+    b, _db = _klu_run(False, _zklu(fail=_crc(3)), **kw)
+    assert a == b
+    assert sum(reach) > 3 and da.get('radau_tc:served', 0) > 10, (sum(reach), da)
+    cz, numerics = a[5]
+    assert numerics == (1, True) and cz[4] > 0, a[5]
 
 
 def test_a_nonzero_off_the_klu_pattern_is_declined():

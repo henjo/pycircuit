@@ -528,6 +528,19 @@ static void retry_note(loop_t *s, const loop_attempt_t *a, double hn)
     s->h = pcx_py_max(hn, s->minstep);
 }
 
+/* THE FORCE-ACCEPT (loop.h): the attempt's (t, h, the point's
+   rejections) into `forced`, as `_SteppingLoop.judge` appends them, counted;
+   its order drop noted for after its accept */
+static void force_note(loop_t *s, loop_attempt_t *a)
+{
+    double *f = s->forced + 3 * s->nforced;
+    f[0] = a->t;
+    f[1] = a->h;
+    f[2] = (double) s->rejects;
+    s->nforced++;
+    a->forced = 1;
+}
+
 static int retry_at_point(loop_t *s, loop_attempt_t *a)
 {
     ctrl_t *ct = (ctrl_t *) s->ctrl;
@@ -639,6 +652,7 @@ static long judge(loop_t *s, loop_attempt_t *a)
     long had_retry, kept_point, had_q, st;
     double kept_h, kept_err, kept_q;
     a->err = 0.0;
+    a->forced = 0;
     if (!s->adaptive) {
         a->h_next = s->timestep;
         return LOOP_JUDGE_ACCEPT;
@@ -661,6 +675,19 @@ static long judge(loop_t *s, loop_attempt_t *a)
     CALL(s->ctrl_fn, pcx_ctrl, ct);
     if (!ct->accepted) {
         if (retry_at_point(s, a)) return LOOP_JUDGE_RETRY;
+        if (s->force_c) {
+            /* THE FORCE-ACCEPT (loop.h): the controller's retry record as
+               its law left it; a shrink forced, the clamp after it; a
+               growth past the retries the law's own step */
+            if (!(ct->h_next > a->h)) {
+                force_note(s, a);
+                a->h_next = pcx_py_min(s->max_step, a->h * ct->max_growth);
+            } else {
+                a->h_next = ct->h_next;
+            }
+            s->rejects = s->point_retries = 0;
+            return LOOP_JUDGE_ACCEPT;
+        }
         ct->have_retry = had_retry;
         ct->retry_point = kept_point;
         ct->retry_h = kept_h;
@@ -1227,7 +1254,15 @@ static void tc_undo(loop_t *s, const loop_attempt_t *a)
     /* (the real factor on KLU: the numeric the attempt found, any other
        freed -- the Python's repeat makes the sequence again from it) */
     if (s->rk_klu) pcx_klu_finish(&((radau_tf_t *) s->tc)->rk, 1);
-    if (a->repat) {
+    if (!a->repat) {
+        /* (the complex factor's: a fresh factor the attempt made freed, the
+           numeric it found put back -- the Python's repeat makes the same
+           refactors and factors from it) */
+        radau_tf_t *tf = (radau_tf_t *) s->tc;
+        void *num = tf->Numeric;
+        if (num != tf->z_num) ((klu_free_numeric_t) s->klu_free_znum)(&num, tf->Common);
+        tf->Numeric = tf->z_num;
+    } else {
         /* (the new pattern's analysis and factor freed, the old put back:
            the Python's repeat makes its own) */
         radau_tf_t *tf = (radau_tf_t *) s->tc;
@@ -1661,6 +1696,9 @@ static long tc_call(loop_t *s, loop_attempt_t *a, long maxit, long o)
     st = CALL(s->tc_fn, pcx_radau_tc, tf);
     a->iters += tf->iters;
     a->refact += tf->refactored;
+    a->zfac += tf->z_factors;
+    a->zpiv += tf->z_pivot;
+    a->zres += tf->z_resid;
     return st;
 }
 
@@ -2001,6 +2039,7 @@ static long tc_take(loop_t *s, loop_attempt_t *a)
     a->repat = a->pyit = a->pyend = 0;
     a->fb = a->noconv = a->pyloop = a->fast2 = a->fbcert = a->A = 0;
     a->stalled = a->stallab = 0;
+    a->zfac = a->zpiv = a->zres = 0;
     a->fbset = a->set = -1;
     /* (armed as the stepping loop's `radau_arm` arms it: adaptive, a
        threshold, a full attempt left in the point's budget, above minstep) */
@@ -2021,6 +2060,9 @@ static long tc_take(loop_t *s, loop_attempt_t *a)
            `_FrozenTransform`, nothing kept) */
         tf->rk_held = 0;
     }
+    /* (the complex factor's numeric the attempt finds, kept until it is
+       made or not: radau_tc.h's THE COMPLEX FACTOR'S FRESH FACTORS) */
+    ((radau_tf_t *) s->tc)->z_num = ((radau_tf_t *) s->tc)->Numeric;
     tc_start(s, a);
     st = tc_body(s, a);
     /* (abandoned at the early abort, its roll and puts stand: the Python's
@@ -2070,6 +2112,9 @@ static void tc_count(loop_t *s, const loop_attempt_t *a)
     s->tc_handed += a->fuse == 1 || a->fuse == 2;
     s->tc_endpass += a->fuse == 2 || a->fuse == 4;
     s->tc_unhanded += a->fuse == 3;
+    s->tc_zfactors += a->zfac;
+    s->tc_zpivot += a->zpiv;
+    s->tc_zresid += a->zres;
     s->tc_analyses += a->repat;
     s->tc_factors += a->repat;
     s->tc_klu += a->repat;
@@ -2100,7 +2145,16 @@ static void tc_kept(loop_t *s, const loop_attempt_t *a)
         pcx_klu_finish(&tf->rk, 0);
         tf->rk.klu_num = tf->rk.klu_out;
     }
-    if (!a->repat) return;
+    if (!a->repat) {
+        /* (the complex factor's fresh factors kept: the numeric the attempt
+           found freed where one replaced it, as `_factor_afresh` frees it) */
+        if (tf->Numeric != tf->z_num) {
+            num = tf->z_num;
+            ((klu_free_numeric_t) s->klu_free_znum)(&num, tf->Common);
+        }
+        tf->z_num = tf->Numeric;
+        return;
+    }
     if (num) {
         ((klu_free_numeric_t) s->klu_free_znum)(&num, tf->Common);
         s->tc_numfreed++;
@@ -2248,6 +2302,7 @@ static long stage_judge(loop_t *s, loop_attempt_t *a)
     double h = a->h, p = s->pst, hn, kh = s->sretry_h, kw = s->sretry_worst, kq = s->sq;
     long khave = s->have_sretry, kpt = s->sretry_point, khq = s->have_sq;
     a->err = 0.0;
+    a->forced = 0;
     if (!s->adaptive) {
         a->h_next = s->timestep;
         stage_made(s, a);
@@ -2274,6 +2329,16 @@ static long stage_judge(loop_t *s, loop_attempt_t *a)
         stage_made(s, a);
         retry_note(s, a, hn);
         return LOOP_JUDGE_RETRY;
+    }
+    if (s->force_c) {
+        /* THE FORCE-ACCEPT (loop.h): the retry record as the law left it; a
+           shrink forced, the step after it the judge's own
+           (`_StepFamily.h_after_force`) */
+        if (!(hn > h)) force_note(s, a);
+        a->h_next = hn;
+        stage_made(s, a);
+        s->rejects = s->point_retries = 0;
+        return LOOP_JUDGE_ACCEPT;
     }
     s->have_sretry = khave;
     s->sretry_point = kpt;
@@ -2369,6 +2434,8 @@ static long stage_loop(loop_t *s)
             return st;
         }
         stage_accept(s, &a);
+        /* (a force-accept's order drop, after the accept that clears it) */
+        if (a.forced) s->order_drop = 1;
         held_commit_attempt(s);
     }
 }
@@ -2461,6 +2528,7 @@ long pcx_loop(loop_t *s)
     s->maps = 0;
     s->lte_affine = s->jkey_held = s->kept_held = s->c_spared = 0;
     s->lte_bounded = 0;
+    s->nforced = 0;
     s->xatt_p = s->xatt;
     s->qatt_p = s->qatt;
     s->iqatt_p = s->iqatt;
@@ -2486,6 +2554,7 @@ long pcx_loop(loop_t *s)
     s->tc_mcmemo = s->tc_ests = s->tc_folds = 0;
     s->tc_analyses = s->tc_factors = s->tc_foldoff = s->tc_klu = s->tc_pyiters = 0;
     s->tc_symfreed = s->tc_numfreed = 0;
+    s->tc_zfactors = s->tc_zpivot = s->tc_zresid = 0;
     s->tc_noconv = s->tc_fb = s->tc_fbcert = s->have_fbY = 0;
     s->tc_rkref = s->tc_rkfac = s->tc_rkpiv = s->tc_rkres = s->tc_rkdense = 0;
     s->tc_pyends = s->tc_stallchecks = s->tc_stallaborts = 0;
@@ -2530,5 +2599,7 @@ static long lmm_loop(loop_t *s)
         /* 4. events: none -- a circuit with a declared state event declines
            at the loop's entry, so no step is cut here */
         accept(s, &a);
+        /* (a force-accept's order drop, after the accept that clears it) */
+        if (a.forced) s->order_drop = 1;
     }
 }

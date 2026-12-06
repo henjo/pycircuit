@@ -58,6 +58,8 @@ from pycircuit.circuit.tests.test_radau_tc import (
     _klu_chain,
     _klu_state,
     _without_gm0,
+    _zklu,
+    _zklu_state,
 )
 from pycircuit.circuit.transient import Transient, _StageSteps
 
@@ -131,7 +133,8 @@ def _run(build, on, monkeypatch, make=None, setup=None, **kw):
     zs = tr.__dict__.get('_radau_zsolver')
     state['complex solver'] = None if zs is None else (
         zs.refactors, zs.factors, zs.analyses, zs.residual_fallbacks, zs.analyses_freed,
-        zs.factors_freed)
+        zs.factors_freed, zs.pivot_fallbacks)
+    state['complex numerics'] = _zklu_state(tr)
     pc = tr.__dict__.get('_radau_Pc')
     state['_radau_Pc'] = None if pc is None else (
         repr(pc[0]), np.array(pc[1], dtype=complex).tobytes())
@@ -225,7 +228,7 @@ def test_the_early_abort_and_a_new_pattern_are_made_in_c(monkeypatch):
     assert not ca.get('tcloop_c:bail:fold'), ca
     ## (each pattern's analysis and factor freed where the next replaced it,
     ## by the C as by the Python: one of each left)
-    _r, factors, analyses, _f, a_freed, f_freed = _same.last['state']['complex solver']
+    _r, factors, analyses, _f, a_freed, f_freed, _p = _same.last['state']['complex solver']
     assert (analyses - a_freed, factors - f_freed) == (1, 1), _same.last['state']['complex solver']
 
 
@@ -478,12 +481,17 @@ def test_a_stop_after_a_new_pattern_takes_it_back(monkeypatch):
     assert ca.get('tcloop_c:bail:sources', 0) > 0, ca
 
 
-def test_the_budget_spent_is_the_pythons_force(monkeypatch):
+@pytest.mark.parametrize('force', [True, False])
+def test_the_budget_spent_is_force_accepted_in_c(force, monkeypatch):
     """No rejection at a point: each attempt the error test rejects spends
-    the budget and stops the C -- the force-accept the Python's."""
+    the budget -- force-accepted in C (THE FORCE-ACCEPT, loop.h) or, the
+    switch off, the C stopped and the force-accept the Python's; the same
+    run either way."""
     monkeypatch.setattr(_StageSteps, 'max_reject', 0)
+    monkeypatch.setattr(_tran_loop_c, 'FORCE', force)
     ca = _same(_pulsed, monkeypatch, steps_min=10, **_PULSE)
-    assert ca.get('tcloop_c:bail:force', 0) > 0, ca
+    assert bool(ca.get('tcloop_c:bail:force')) is not force, ca
+    assert _same.last['stats']['force_accepts'] > 2, _same.last['stats']
 
 
 def test_the_declines(monkeypatch):
@@ -673,6 +681,50 @@ def _klu_solve_planted(after):
         run.tkeep.append(cb)
         k.klu_solve = tffi.cast('void *', cb)
     return plant
+
+
+@pytest.mark.parametrize('name, make, setup, kw', [
+    ('zero-pivots', _TIGHT, _zklu(fail=_crc(3)), _PULSE),
+    ('zero-pivots-fixed', None, _zklu(fail=_crc(3)), dict(_PULSE, fixed_timestep=True)),
+    ('residual-every', _TIGHT, _zklu(tol=-1.0), _PULSE),
+    ('residual-some', _TIGHT, _zklu(tol=3e-16), _PULSE),
+    ('both', None, _zklu(fail=_crc(5), tol=3e-16), _PULSE),
+])
+def test_the_complex_factors_fresh_factors_are_made_in_the_loop(name, make, setup, kw,
+                                                               monkeypatch):
+    """The complex factor on the structural pattern, its refactors failing
+    as zero pivots or its residual check failing: each attempt's fresh
+    factors made in the C loop on the numeric the attempt found -- kept
+    when it is made, accepted or rejected or abandoned at the early abort
+    -- no attempt handed back for them: the run the Python's, both solvers'
+    counts, one complex numeric left and the solver's."""
+    ca = _same(_klu_chain, monkeypatch, steps_min=10, make=make, setup=setup, **kw)
+    st = _same.last['state']
+    cz, numerics = st['complex numerics']
+    assert numerics == (1, True), numerics
+    assert ca.get('tcloop_c:bail:transform', 0) == 0, ca
+    if name.startswith('zero-pivots') or name == 'both':
+        assert cz[4] > 0, cz
+    if name == 'residual-every':
+        assert cz[3] > 0, cz
+    if name in ('residual-some', 'both'):
+        assert 0 < cz[3] < cz[2], cz
+    if make:
+        assert ca.get('radau.early:aborts', 0) > 0, ca
+
+
+def test_a_stop_after_a_fresh_complex_factor_takes_it_back(monkeypatch):
+    """The real factor's C solves said failed at every 13th call while every
+    complex refactor's residual fails (each a fresh factor): the C stops at
+    those attempts, the complex numerics they made freed and the one each
+    found the solver's again -- the Python's repeat makes them; the same
+    run, one complex numeric left."""
+    _planted(monkeypatch, _klu_solve_planted(lambda k, n, B: k % 13 != 0))
+    ca = _same(_klu_chain, monkeypatch, steps_min=10, make=_TIGHT, setup=_zklu(tol=-1.0),
+               **_PULSE)
+    stops = sum(v for k, v in ca.items() if k.startswith('tcloop_c:bail:'))
+    assert stops > 2, ca
+    assert _same.last['state']['complex numerics'][1] == (1, True)
 
 
 def test_a_klu_solve_failing_in_c_takes_the_attempts_numerics_back(monkeypatch):

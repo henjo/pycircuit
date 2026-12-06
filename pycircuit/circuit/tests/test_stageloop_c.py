@@ -263,11 +263,23 @@ def test_the_sources_failing_in_c_hand_the_attempt_back(monkeypatch):
     assert 0 < held < bails, ca
 
 
-def test_the_budget_spent_is_the_pythons_force(monkeypatch):
+def test_the_budget_spent_is_force_accepted_in_c(monkeypatch):
     """No rejection at a point: each attempt the error test rejects spends
-    the budget, and stops the C after its Newton, its result held -- the
-    force-accept the Python's."""
+    the budget and is force-accepted in C (THE FORCE-ACCEPT, loop.h: counted,
+    noted, its order drop, the judge's own step after it) -- no attempt
+    handed back for it; the run the Python's."""
     monkeypatch.setattr(_StageSteps, 'max_reject', 0)
+    ca = _same(_pulsed, monkeypatch, steps_min=10, **_PULSE)
+    assert not ca.get('stageloop_c:bail:force'), ca
+    assert _same.last['stats']['force_accepts'] > 2, _same.last['stats']
+
+
+def test_the_budget_spent_is_the_pythons_force_with_the_switch_off(monkeypatch):
+    """THE FORCE-ACCEPT off (`_tran_loop_c.FORCE`): each attempt the error
+    test rejects spends the budget, and stops the C after its Newton, its
+    result held -- the force-accept the Python's; the same run."""
+    monkeypatch.setattr(_StageSteps, 'max_reject', 0)
+    monkeypatch.setattr(_tran_loop_c, 'FORCE', False)
     ca = _same(_pulsed, monkeypatch, steps_min=10, **_PULSE)
     assert ca.get('stageloop_c:bail:force', 0) > 0, ca
     assert ca.get('radau_c:held', 0) == ca['stageloop_c:bail:force'], ca

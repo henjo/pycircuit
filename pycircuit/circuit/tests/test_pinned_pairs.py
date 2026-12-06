@@ -62,8 +62,10 @@ PAIRS = {
                '`bdf2_alphas`, the C Newton set up as its glue sets it up, the screen with the '
                'run\'s certificate where the Python made it), judge '
                '(the C error test as its glue sets it up, the controller\'s law, a rejection '
-               'retried within the budget) and accept (the rings, `_pred_note`, the '
-               'statistics) -- and writes back what the Python attempts leave; the early '
+               'retried within the budget, THE FORCE-ACCEPT where it is spent -- counted, '
+               'noted, its order drop, `_LMMSteps.h_after_force`\'s clamp after it) and accept '
+               '(the rings, `_pred_note`, the statistics) -- and writes back what the Python '
+               'attempts leave (`forced_back`); the early '
                'abort armed as `early_arm` arms it, an abandoned attempt rejected as `take` '
                'rejects it (the law, the point\'s counts, nothing recorded as made), a full '
                'Newton\'s iteration limit rejected as `take` rejects the exception (a quarter '
@@ -80,6 +82,7 @@ PAIRS = {
                       'pycircuit.circuit.transient:_SteppingLoop.judge',
                       'pycircuit.circuit.transient:_SteppingLoop.accept',
                       'pycircuit.circuit.transient:_LMMSteps.judge',
+                      'pycircuit.circuit.transient:_LMMSteps.h_after_force',
                       'pycircuit.circuit.transient:Transient._solve_timestep',
                       'pycircuit.circuit._tran_events:_StepEvents._next_breakpoint',
                       'pycircuit.circuit._tran_history:_RunHistory._roll_history',
@@ -98,6 +101,8 @@ PAIRS = {
                  'pycircuit.circuit._tran_loop_c:_write_back',
                  'pycircuit.circuit._tran_loop_c:_append_points',
                  'pycircuit.circuit._tran_loop_c:_stats_back',
+                 'pycircuit.circuit._tran_loop_c:forcing',
+                 'pycircuit.circuit._tran_loop_c:forced_back',
                  'pycircuit.circuit._tran_loop_c:_count',
                  'pycircuit.circuit._tran_loop_c:_why_not_the_run',
                  'pycircuit.circuit._tran_loop_c:_sources',
@@ -742,7 +747,11 @@ PAIRS = {
                'its values at the pattern taken once with `_ours`\'s count, each real solve '
                '`StructuralKLU.solve`\'s sequence (pcx_kluseq.h: the refactor on the numeric '
                'it holds, a zero pivot\'s and a failed residual\'s fresh factor, the sparse '
-               'verdict then the dense), the numeric and counts written back as it leaves them',
+               'verdict then the dense), the numeric and counts written back as it leaves them; '
+               'the complex factor\'s fresh factors as `solve_prepared` makes them -- a zero '
+               'pivot\'s on the structural record, a residual failing outside its band (radau_tc.h\'s '
+               'THE COMPLEX FACTOR\'S FRESH FACTORS: the numeric found kept until the outcome, a '
+               'hand-back leaving it and its own refactor alone)',
         'reference': ['pycircuit.circuit._tran_radau:_RadauStages._transform_loop',
                       'pycircuit.circuit._tran_radau:_RadauStages._coupled_stage_system',
                       'pycircuit.circuit._tran_radau:_RadauStages._stages_converged',
@@ -1056,7 +1065,8 @@ PAIRS = {
                'numpy\'s dgemv and dgesv in its order), judge (lte.c\'s STAGE judgement: '
                '`_StageSteps.normalised` -- `_reference`\'s running maximum over ACCEPTED points, '
                '`charge_floor`, `normalised_error`, numpy\'s pairwise sum -- and `judge`\'s law, '
-               '`_retry_after` with `_retry_order`) and accept (`_roll_history`, `_pred_note`\'s '
+               '`_retry_after` with `_retry_order`; THE FORCE-ACCEPT where the budget is spent, '
+               'the step after it `_StepFamily.h_after_force`\'s) and accept (`_roll_history`, `_pred_note`\'s '
                'merge); the state written back as the Python leaves it (the memo\'s two '
                'generations: the last made attempt\'s, the one before rebuilt by the core '
                'calls its Newton made), a stop before an attempt\'s Newton the Python\'s, one '
@@ -1071,6 +1081,7 @@ PAIRS = {
                       'pycircuit.circuit.transient:_StageSteps._reference',
                       'pycircuit.circuit.transient:_StageSteps._retry_after',
                       'pycircuit.circuit.transient:_StageSteps._retry_order',
+                      'pycircuit.circuit.transient:_StepFamily.h_after_force',
                       'pycircuit.circuit.transient:Transient.solve_timestep',
                       'pycircuit.circuit.transient:Transient._solve_timestep',
                       'pycircuit.circuit._tran_stages:_SequentialStages._solve_timestep_rk',
@@ -1146,7 +1157,10 @@ PAIRS = {
                'solver\'s StructuralKLU (roadmap 215): its values at the pattern taken in '
                '`tc_frozen` with `_ours`\'s count, every real solve -- the Newton\'s, the '
                'early check\'s, the estimate\'s -- `StructuralKLU.solve`\'s sequence on the '
-               'numeric the attempt found, kept when the attempt is made, taken back when not; '
+               'numeric the attempt found, kept when the attempt is made, taken back when not -- '
+               'the complex factor\'s fresh factors the same (radau_tc.h\'s THE COMPLEX FACTOR\'S '
+               'FRESH FACTORS, loop.c\'s `tc_kept` and `tc_undo`); THE FORCE-ACCEPT made as the stage '
+               'family\'s; '
                'the fallback (210) made there too -- its estimate the fresh one, numpy\'s solve '
                'whatever the real factor\'s solver (roadmap 218).  The stall check before the '
                'fallback (roadmap 297): the early check at the iterate the Newton stopped at, '
@@ -1292,7 +1306,7 @@ PAIRS = {
 #: module as a script, after the twin was checked.
 RECORD = {
     'the controller law and its C': ('1524666662a6', '716b6f29ec13'),
-    'the stepping loop and its C': ('31357bd97386', 'b927b0f361f3'),
+    'the stepping loop and its C': ('2f6e2eedd228', 'f88bc9784c0d'),
     'the predictor and its C': ('9e611c84de5a', '75ff231fe1f5'),
     'the branch screen and its C': ('ab462b53e8d9', 'df272e36e5df'),
     'the sources and their C': ('635a8af4da45', 'a677ad14e1f7'),
@@ -1318,22 +1332,22 @@ RECORD = {
     "the walk's stage block and the C stage Newton's last assembly": ('7210b37a2ef6', 'a14a1a484071'),
     "the converged stage replay and the shooting's last walk": ('9d058eee8b3d', '5bc8e5eeda8c'),
     'the transform solve and its frozen form': ('9938d5b3b58e', '02fc0d02aa53'),
-    'the transform Newton and its C': ('d211a7c69e58', '68707abd7ebd'),
-    "the step's end passes and the C's": ('3e911b71e1e5', 'bc99e11e963f'),
+    'the transform Newton and its C': ('d211a7c69e58', '276c47bcb3ae'),
+    "the step's end passes and the C's": ('3e911b71e1e5', '556d1c134510'),
     'the frozen factors and their C': ('730cf93c97f6', '19c25d66d9c8'),
     'the stage block and its one pass': ('44fabd10376c', '24be0c26211b'),
     'the stage step map and its C': ('03f9482bdd72', 'c025357cb495'),
     'the KLU step map and its C': ('5b9b1f672523', '94dfea9dc33d'),
     'the stage walk and its C': ('fc9149f0b806', '8076fa5b66fa'),
-    'the multistep walk and its C': ('f8ceafa5c424', 'c0cf34ac50c8'),
+    'the multistep walk and its C': ('f8ceafa5c424', '519c421b7d3f'),
     'the multistep step map and its C': ('985dde19187d', 'd6c3dcf5119d'),
     'the stage readers and their one read': ('d25552fe5ede', '2798b147a3c5'),
     "numpy's solve and its kept LU": ('1f8908b895c7', '119066a97f50'),
     "the complex factor's CSC, SciPy's and numpy's": ('2e7218131272', '1eb473b35968'),
     'the readiness reads and their stamps': ('8ee74f103a32', '57a0514222cf'),
     'the behavioural source and its HDL form': ('eb811b119033', '6428eaf454a9'),
-    'the stage loop and its C': ('91d50c728a8a', '84502ce8bc9b'),
-    'the transform loop and its C': ('965028587406', 'f9a355f60801'),
+    'the stage loop and its C': ('9c6c4953ea3f', '332e1e514c81'),
+    'the transform loop and its C': ('965028587406', 'df98c4b61ca3'),
     'the pulse and its arrays': ('7bdf4ed87d73', '21f3cc79de17'),
     'the bulk take and its C reader': ('7a1e28bca050', 'd27cb50bd65d'),
 }

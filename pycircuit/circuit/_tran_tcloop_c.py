@@ -42,13 +42,16 @@ attempt's stage outputs (`_rk_Y`, `_q_cache`, `_iq`, `_Cmat`, `_Geq`,
 `_rk_est`, the pending nodes of a rejected attempt, the screen's
 `_C_cache`); the device memo's two generations (each record made again by
 the core's passes at its state, or the entry's own arrays); `_radau_Pc`
-for the last made attempt's step; the complex solver's refactors; the
+for the last made attempt's step; the complex solver's refactors and the
+fresh factors the made attempts served (radau_tc.h's THE COMPLEX FACTOR'S
+FRESH FACTORS: the numeric the last left, the bound run keyed on it); the
 real factor's StructuralKLU, its numeric and counts as its solves leave
 them; the family's; the counts the Python's calls make.
 
 A STOP before an attempt is made hands it back, nothing of it made (its
 memo roll taken back); none holds a result: the Python's repeat refactors
-the same complex values, deterministic, and the LU is the loop's own --
+the same complex values, deterministic (a fresh factor the attempt made
+freed, the numeric it found put back), and the LU is the loop's own --
 on KLU the real factor's numeric the one the attempt found, any it made
 freed.
 
@@ -725,6 +728,13 @@ def _bind_newton(run, e):
     ts.Symbolic = tffi.cast('void *', zs._symbolic)
     ts.Numeric = tffi.cast('void *', zs._numeric)
     ts.Common = tffi.cast('void *', ctypes.addressof(zs._common))
+    ## (a zero pivot's and a failed residual's fresh factor, the numeric the
+    ## loop's attempt holds -- radau_tc.h's THE COMPLEX FACTOR'S FRESH
+    ## FACTORS; the pivot's on the structural record alone)
+    ts.klu_zfactor = tffi.cast('void *', _cbuild.address(zs._lib.klu_z_factor))
+    ts.klu_zfree = tffi.cast('void *', _cbuild.address(zs._lib.klu_z_free_numeric))
+    ts.z_hold = 1
+    ts.zstruct = 1 if e.zst is not None else 0
     Ap, Ai = (e.zst[3], e.zst[4]) if e.zst is not None else zs._csc_last[1:3]
     run.tctx.keep_ap = (Ap, Ai, tffi.from_buffer('int *', Ap), tffi.from_buffer('int *', Ai))
     ts.Ap, ts.Ai = run.tctx.keep_ap[2], run.tctx.keep_ap[3]
@@ -1029,6 +1039,7 @@ def _call(e, run_):
     Python's next `_tran_radau_c.solve` reads and writes those."""
     rs = None if e.fb is None else e.fb[0].s
     saved = None if rs is None else (rs.qn, rs.u, rs.seed, rs.Ya, rs.qa, rs.ia, rs.Ca, rs.Ga)
+    _LC.forcing(run_.s)
     t0 = time.perf_counter()
     try:
         return e.drv[1](run_.s)
@@ -1041,7 +1052,8 @@ def _call(e, run_):
 def _settle(e, run_):
     """The complex solver as the made attempts leave it: their refactors
     (each attempt's record refactored once; an attempt not made refactored
-    values the Python's repeat refactors again), and a new pattern's
+    values the Python's repeat refactors again), their fresh factors (the
+    numeric the last left, the bound run's key following it), and a new pattern's
     analyses and fresh factors -- its record (`_csc_last`, `_pattern`, its
     `Ap`, `Ai` and mask as `_csc_of_dense` makes them) and its handles, the
     analysis and factor it replaced freed by the C."""
@@ -1061,6 +1073,16 @@ def _settle(e, run_):
     k = int(s.tc_refactors)
     if k:
         zs.refactors += k
+    zf = int(s.tc_zfactors)
+    if zf:
+        ## (the made attempts' fresh factors, each freeing the one before:
+        ## the numeric the last left, the bound run keyed on it)
+        zs._numeric = int(run_.tctx.ffi.cast('uintptr_t', run_.tctx.s.Numeric))
+        zs.factors += zf
+        zs.factors_freed += zf
+        zs.pivot_fallbacks += int(s.tc_zpivot)
+        zs.residual_fallbacks += int(s.tc_zresid)
+        run_.key = run_.key[:4] + (zs._numeric,) + run_.key[5:]
     if s.tc_analyses:
         zs.analyses += int(s.tc_analyses)
         zs.factors += int(s.tc_factors)

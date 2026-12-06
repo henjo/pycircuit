@@ -687,6 +687,7 @@ def _call(e, run_):
     the time the solve's."""
     rs = e.rec.s
     saved = (rs.qn, rs.u, rs.seed, rs.Ya, rs.qa, rs.ia, rs.Ca, rs.Ga)
+    _LC.forcing(run_.s)
     t0 = time.perf_counter()
     try:
         return e.drv[1](run_.s)
@@ -744,6 +745,7 @@ def _write_back(loop, e, run_, stage=None, count=None):
     _LC._append_points(loop, buf['X'], buf['T'], k, n,
                        None if cur is None else _LC._stage_steps(buf, k, len(cur.srows)))
     _LC._stats_back(tr.statistics, s, k)
+    _LC.forced_back(loop, tr.statistics, s, buf)
     hist_len = e.st[0].shape[0]
     if k:
         tr._qlast = buf['qring'].reshape(hist_len, n).copy()

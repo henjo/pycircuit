@@ -71,9 +71,18 @@ unbuilt), the adaptive judge (`_judge`), the bind.
 BAILS (`loop_c:bail:<why>`, `csrc/loop.h`): the C stops before an attempt
 a unit hands back or the Python must make (a source time, the predictor's
 general path or a flag, the Newton, a screen that is not quiet, a
-companion it does not make, the error test, a forced accept, a full error
-test with no run numeric yet under the seed mark -- `numeric`); the
-attempts made before it are written back.
+companion it does not make, the error test, a forced accept where the
+loop does not make it, a full error test with no run numeric yet under the
+seed mark -- `numeric`); the attempts made before it are written back.
+
+THE FORCE-ACCEPT (loop.h; every family's loop: this one, `_tran_stageloop_c`,
+`_tran_tcloop_c`).  The error test still failing and the point's budget
+spent, the loop takes the converged step as `_SteppingLoop.judge` does --
+counted (`force_accepts`), noted with the point's rejections for the run's
+one warning (`forced`, `forced_back`), its order drop, the step after it the
+family's `h_after_force` -- where `forcing` asks it (`FORCE`, env
+`PYCIRCUIT_LOOP_FORCE=0`, read on every call; the clamp's ratio the
+controller's); else the attempt is handed back (`LOOP_BAIL_FORCE`).
 
 THE ERROR TEST ON THE PATTERN.  The loop's error test reads its Newton's
 J, which the core writes on its pattern alone (zero off it, the pattern
@@ -111,6 +120,9 @@ ENABLED = os.environ.get('PYCIRCUIT_LOOP_C', '1') != '0'
 #: THE SAVED ROWS (loop.h): the outputs a store with `save`'s rows reads
 #: hold those rows alone
 SAVED_ROWS = os.environ.get('PYCIRCUIT_SAVED_ROWS', '1') != '0'
+#: THE FORCE-ACCEPT (loop.h): the budget spent, the loops make it (else the
+#: attempt is handed back and the Python makes it); read on every call
+FORCE = os.environ.get('PYCIRCUIT_LOOP_FORCE', '1') != '0'
 STATUS = 'not loaded'
 
 LOOP_C = _cbuild.csrc('loop.c')
@@ -370,10 +382,13 @@ def _bind_buffers(run, n, hist_len, npat):
         'run': np.empty(n), 'xatt': np.empty(n), 'qatt': np.empty(n), 'iqatt': np.empty(n),
         'X': np.empty(max(cap, _XRING) * n), 'T': np.empty(CAP_MAX),
         'SH': np.empty(CAP_MAX), 'SHL': np.empty(CAP_MAX), 'SF': np.empty(CAP_MAX, dtype=np.int64),
+        ## (THE FORCE-ACCEPT's (t, h, rejections): one an accepted step)
+        'forced': np.empty(3 * CAP_MAX),
     }
     keep = run.keep = []
     fb = ffi.from_buffer
-    for k in ('qring', 'iqring', 'xlast', 'ht', 'hx', 'run', 'xatt', 'qatt', 'iqatt', 'X', 'T', 'SH', 'SHL'):
+    for k in ('qring', 'iqring', 'xlast', 'ht', 'hx', 'run', 'xatt', 'qatt', 'iqatt', 'X', 'T', 'SH', 'SHL',
+              'forced'):
         keep.append(fb('double *', buf[k]))
         setattr(s, k, keep[-1])
     keep.append(fb('long *', buf['SF']))
@@ -1085,6 +1100,7 @@ def _call(drv, rec, s, stats):
     saved = (nt.q1, nt.q2, nt.iq1, nt.u, nt.xseed, nt.cx, nt.cC, nt.Cj, nt.Geqj, nt.have_cache)
     if rec.klu is not None:
         _tran_newton_c.chord_in(rec)
+    forcing(s)
     t0 = time.perf_counter()
     try:
         status = drv[1](s)
@@ -1347,6 +1363,7 @@ def _write_back(loop, tr, rec, run_, s, buf, n, hist_len, O, retry0):
     _append_points(loop, buf['X'], buf['T'], k, n, _steps(buf, k, tr.base_integrator, O) if wants else None,
                    buf.get('XO'), int(s.nout))
     _stats_back(tr.statistics, s, k)
+    forced_back(loop, tr.statistics, s, buf)
     ## the last attempt's write-back (`_tran_newton_c`'s), accepted or not
     x = buf['xatt'].copy()
     cur = s.cur
@@ -1410,6 +1427,24 @@ def _write_back(loop, tr, rec, run_, s, buf, n, hist_len, O, retry0):
     loop.h_next = loop.timestep if not adaptive else loop.h
     loop.clamped, loop.hold, loop.imposed = False, not adaptive, bool(s.imposed)
     _count(s, run_, rec, adaptive, k, tr)
+
+
+def forcing(s):
+    """THE FORCE-ACCEPT (loop.h) asked of the loop's call, or not (`FORCE`,
+    and the clamp's ratio the controller's: the C's `max_growth`)."""
+    from pycircuit.circuit import stepcontroller, transient
+    s.force_c = int(FORCE and transient.MAX_GROWTH_RATIO == stepcontroller.MAX_GROWTH_RATIO)
+
+
+def forced_back(loop, stats, s, buf):
+    """THE FORCE-ACCEPT's write-back: each one the C made noted on the loop
+    as `_SteppingLoop.judge` notes it -- (t, h, the point's rejections),
+    for the run's one warning -- and counted."""
+    k = int(s.nforced)
+    if k:
+        f = buf['forced'][:3 * k].tolist()
+        loop.forced.extend((f[3 * i], f[3 * i + 1], int(f[3 * i + 2])) for i in range(k))
+        stats.force_accepts += k
 
 
 def _stats_back(stats, s, k):

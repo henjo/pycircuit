@@ -396,6 +396,26 @@ def test_an_adaptive_run_is_the_python_one(name, build, make, kw, monkeypatch):
         assert ca.get('loop_c:lte_on_pattern', 0) > 0, ca
 
 
+@pytest.mark.parametrize('force', [True, False])
+def test_the_force_accept_is_made_in_c(force, monkeypatch):
+    """One rejection at a point (`max_reject` 1, reltol 1e-6): the second attempt the
+    error test rejects for a shrink spends the budget and is force-accepted
+    -- in C (THE FORCE-ACCEPT, loop.h: counted, noted with its point's
+    rejections for the run's one warning, its order drop, the clamp after
+    it) or, the switch off, handed back to the Python's -- the same run
+    either way."""
+    monkeypatch.setattr(trmod._LMMSteps, 'max_reject', 1)
+    monkeypatch.setattr(trmod._LMMSteps, 'max_reject_charge', 1)
+    monkeypatch.setattr(_tran_loop_c, 'FORCE', force)
+    kw = {'tend': 6e-8, 'timestep': 1e-9, 'fixed_timestep': False}
+    make = {'reltol': 1e-6}
+    ca = _same(_pulsed, monkeypatch, steps_min=10, make=make, **kw)
+    a, _ = _run(_pulsed, True, monkeypatch, make=make, **kw)
+    assert a['stats']['force_accepts'] > 2, a['stats']
+    assert any('rejection budget' in w and ', 1 rejections)' in w for w in a['warnings']), a['warnings']
+    assert bool(ca.get('loop_c:bail:force')) is not force, ca
+
+
 def test_the_charge_floor_is_alive_in_an_adaptive_run(monkeypatch):
     """`lte_algebraic='charge'`, the default: the pulse and the capacitor on
     its node close a loop, the C loop floors the source's current -- the
